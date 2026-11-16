@@ -1,0 +1,8 @@
+[{"uuid": "bbbbbbbb-0000-0000-0000-000000000002",
+  "name": "Claude test",
+  "created_at": "2026-01-02T10:00:00.000000Z",
+  "chat_messages": [
+    {"uuid": "m1", "text": "What is cron?", "content": [], "sender": "human"},
+    {"uuid": "m2", "text": "", "content": [{"type": "text", "text": "A job scheduler."}, {"type": "thinking", "thinking": "hidden"}], "sender": "assistant"},
+    {"uuid": "m3", "text": "", "content": [], "sender": "human"}
+  ]}]

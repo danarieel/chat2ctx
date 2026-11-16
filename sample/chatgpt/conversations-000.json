@@ -1,0 +1,12 @@
+[{"conversation_id": "aaaaaaaa-0000-0000-0000-000000000001",
+  "id": "aaaaaaaa-0000-0000-0000-000000000001",
+  "title": "Test chat",
+  "create_time": 1760000000.0,
+  "current_node": "n4",
+  "mapping": {
+    "n0": {"id": "n0", "message": null, "parent": null},
+    "n1": {"id": "n1", "message": {"author": {"role": "system"}, "content": {"content_type": "text", "parts": [""]}}, "parent": "n0"},
+    "n2": {"id": "n2", "message": {"author": {"role": "user"}, "content": {"content_type": "text", "parts": ["Hello, how do I list files?"]}}, "parent": "n1"},
+    "n3": {"id": "n3", "message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Discarded regenerated answer"]}}, "parent": "n2"},
+    "n4": {"id": "n4", "message": {"author": {"role": "assistant"}, "content": {"content_type": "text", "parts": ["Use ls."]}}, "parent": "n2"}
+  }}]

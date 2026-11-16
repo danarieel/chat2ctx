@@ -1,0 +1,11 @@
+# One keyword per line, case-insensitive. Edit for your own life.
+diagnosis
+therapy
+passport
+salary
+debt
+диагноз
+психиатр
+паспорт
+зарплата
+долг
