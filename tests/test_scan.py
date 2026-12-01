@@ -72,3 +72,19 @@ def test_scan_path_exclude(tmp_path):
     assert len(scan_path(tmp_path)) == 1
     assert scan_path(tmp_path, exclude=("tests",)) == []
     assert main(["scan", str(tmp_path), "--exclude", "tests"]) == 0
+
+
+def test_keywords_match_whole_words_by_default():
+    assert "keyword" in kinds("my debt is big", keywords=["debt"])
+    assert "keyword" not in kinds("a debtor appeared", keywords=["debt"])
+    assert "keyword" in {f.kind for f in scan_text("a debtor appeared", ["debt"], substring=True)}
+    assert "keyword" in kinds("долг растёт", keywords=["долг"])
+    assert "keyword" not in kinds("долгосрочно", keywords=["долг"])
+
+
+def test_cli_summary(tmp_path, capsys):
+    f = tmp_path / "x.md"
+    f.write_text("a@example.org\nb@example.org\n", encoding="utf-8")
+    assert main(["scan", str(f), "--summary"]) == 1
+    out = capsys.readouterr().out
+    assert "2  email" in out and "2  total" in out

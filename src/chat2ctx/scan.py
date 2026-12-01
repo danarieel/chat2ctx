@@ -80,11 +80,17 @@ def load_keywords(path: Path | None) -> list[str]:
     return words
 
 
+def _keyword_hit(kw: str, lowered: str, substring: bool) -> bool:
+    if substring:
+        return kw in lowered
+    return re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", lowered) is not None
+
+
 def _free(taken: list[tuple[int, int]], span: tuple[int, int]) -> bool:
     return all(span[1] <= a or span[0] >= b for a, b in taken)
 
 
-def scan_text(text: str, keywords=()) -> list[Finding]:
+def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
     findings: list[Finding] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         taken: list[tuple[int, int]] = []
@@ -107,7 +113,7 @@ def scan_text(text: str, keywords=()) -> list[Finding]:
 
         lowered = line.lower()
         for kw in keywords:
-            if kw in lowered:
+            if _keyword_hit(kw, lowered, substring):
                 findings.append(Finding(lineno, "keyword", kw))
     return findings
 
@@ -122,7 +128,7 @@ def _iter_files(path: Path, exclude=()):
             yield p
 
 
-def scan_path(path, keywords=(), exclude=()) -> list[Finding]:
+def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Finding]:
     """Scan a file or folder. `exclude` holds folder/file names to skip anywhere in the tree."""
     results: list[Finding] = []
     for fp in _iter_files(Path(path), exclude):
@@ -131,7 +137,7 @@ def scan_path(path, keywords=(), exclude=()) -> list[Finding]:
         data = fp.read_bytes()
         if b"\0" in data[:4096]:
             continue
-        for f in scan_text(data.decode("utf-8", errors="ignore"), keywords):
+        for f in scan_text(data.decode("utf-8", errors="ignore"), keywords, substring):
             f.path = str(fp)
             results.append(f)
     return results

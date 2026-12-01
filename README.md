@@ -24,6 +24,15 @@ chat2ctx scan out/ --keywords sample/keywords.txt
 ```
 Источники: `chatgpt` (папка с `conversations-*.json`), `claude` (`conversations.json`), `grok` (`prod-grok-backend.json` или папка выгрузки). Проверка перед пушем: `chat2ctx scan . --exclude tests --exclude sample`.
 
+Ключевые слова ищутся как целые слова (`--substring` включает поиск внутри слов). `--summary` печатает только счётчики по типам находок.
+
+Пример вывода `scan`:
+```
+out/claude/2026-01-02_chat_bbbbbbbb.md:12  email  bo...rg (len 15)
+out/claude/2026-01-02_chat_bbbbbbbb.md:30  card_number  41...11 (len 19)
+findings: 2
+```
+
 **Что ломалось и как починено:**
 1. ChatGPT хранит чат деревом, перегенерированные ответы попадали в вывод. Теперь идём от `current_node` к корню и берём одну ветку.
 2. У Claude поле `text` бывает пустым. Добавлен запасной вариант из текстовых блоков `content`, служебные блоки игнорируются.
@@ -56,6 +65,15 @@ chat2ctx convert claude sample/claude -o out/claude
 chat2ctx scan out/ --keywords sample/keywords.txt
 ```
 Sources: `chatgpt` (folder with `conversations-*.json`), `claude` (`conversations.json`), `grok` (`prod-grok-backend.json` or the export folder). Pre-push check: `chat2ctx scan . --exclude tests --exclude sample`.
+
+Keywords match whole words (`--substring` enables matching inside words). `--summary` prints only counts per finding type.
+
+Example `scan` output:
+```
+out/claude/2026-01-02_chat_bbbbbbbb.md:12  email  bo...rg (len 15)
+out/claude/2026-01-02_chat_bbbbbbbb.md:30  card_number  41...11 (len 19)
+findings: 2
+```
 
 **What broke & how it was fixed:**
 1. ChatGPT stores a chat as a tree, regenerated answers leaked into the output. Now we walk from `current_node` up to the root and keep one branch.
