@@ -343,8 +343,6 @@ def test_scan_path_sanitizes_control_characters_in_displayed_paths(tmp_path):
     assert "alice@example.org" not in findings[0].path
 
 
-
-
 def test_scan_path_fails_closed_when_nested_directory_cannot_be_read(tmp_path, monkeypatch):
     import chat2ctx.scan as scanner
 
@@ -385,7 +383,9 @@ def test_load_keywords_rejects_invalid_utf8(tmp_path):
 
 
 def test_scan_path_masks_possible_seed_phrase_in_directory_name(tmp_path):
-    phrase = "abandon ability able about above absent absorb abstract absurd accident account accuse"
+    phrase = (
+        "abandon ability able about above absent absorb abstract absurd accident account accuse"
+    )
     source = tmp_path / phrase
     source.mkdir()
 
@@ -427,7 +427,9 @@ def test_scan_path_rejects_symlink_ancestor(tmp_path):
 
 
 def test_scan_path_masks_recovery_phrase_in_filename_component(tmp_path):
-    phrase = "abandon ability able about above absent absorb abstract absurd accident account accuse"
+    phrase = (
+        "abandon ability able about above absent absorb abstract absurd accident account accuse"
+    )
     nested = tmp_path / "exports"
     nested.mkdir()
     source = nested / f"{phrase}.txt"
