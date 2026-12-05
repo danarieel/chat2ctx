@@ -25,17 +25,35 @@ def test_chatgpt_follows_current_branch():
     ]
 
 
-def test_chatgpt_handles_invalid_timestamp_and_malformed_nodes(tmp_path):
+def test_chatgpt_rejects_broken_current_node_reference(tmp_path):
     source = tmp_path / "conversations-000.json"
     source.write_text(
         json.dumps([{
             "id": "test",
             "create_time": 1e100,
-            "current_node": "bad",
-            "mapping": {"bad": None},
+            "current_node": "missing",
+            "mapping": {},
         }]),
         encoding="utf-8",
     )
+
+    with pytest.raises(ValueError, match="missing mapping node"):
+        list(parse_chatgpt(source))
+
+
+def test_chatgpt_preserves_invalid_timestamp_sentinel(tmp_path):
+    source = tmp_path / "conversations-000.json"
+    source.write_text(
+        json.dumps([{
+            "id": "test",
+            "create_time": 1e100,
+            "current_node": None,
+            "mapping": {},
+            "future_unknown_field": {"kept": True},
+        }]),
+        encoding="utf-8",
+    )
+
     chat = next(parse_chatgpt(source))
     assert chat.date == "0000-00-00"
     assert chat.messages == []
@@ -66,13 +84,15 @@ def test_grok_sorts_by_time_and_finds_file_in_folder():
     assert chat.messages == [("user", "Why write tests?"), ("assistant", "Because of tests.")]
 
 
-def test_grok_handles_malformed_responses(tmp_path):
+def test_grok_rejects_malformed_response_records(tmp_path):
     source = tmp_path / "prod-grok-backend.json"
     source.write_text(
         json.dumps({"conversations": [{"conversation": {}, "responses": [None, {}]}]}),
         encoding="utf-8",
     )
-    assert next(parse_grok(source)).messages == []
+
+    with pytest.raises(ValueError, match="response record"):
+        list(parse_grok(source))
 
 
 def test_parsers_reject_wrong_top_level_shapes(tmp_path):
@@ -156,64 +176,74 @@ def test_parser_normalizes_excessive_json_nesting(tmp_path):
         list(parse_claude(source))
 
 
-def test_parsers_tolerate_deterministic_malformed_records(tmp_path):
-    import random
+def test_parsers_reject_malformed_records_without_silent_data_loss(tmp_path):
+    claude_source = tmp_path / "conversations.json"
+    claude_source.write_text(
+        json.dumps([{"chat_messages": [{"sender": "human", "text": 123}]}]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="text must be a string"):
+        list(parse_claude(claude_source))
 
-    rng = random.Random(20261205)
-    values = [None, True, 0, 1.5, "", "text", [], {}, {"unexpected": "shape"}]
+    grok_source = tmp_path / "prod-grok-backend.json"
+    grok_source.write_text(
+        json.dumps({
+            "conversations": [{
+                "responses": [{
+                    "response": {"sender": "ASSISTANT", "message": ["unexpected"]}
+                }]
+            }]
+        }),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="message must be a string"):
+        list(parse_grok(grok_source))
 
-    for index in range(100):
-        claude_source = tmp_path / f"claude-{index}.json"
-        claude_source.write_text(
-            json.dumps([{
-                "chat_messages": [
-                    {
-                        "sender": rng.choice(values),
-                        "text": rng.choice(values),
-                        "content": rng.choice(values),
-                    }
-                    for _ in range(4)
-                ],
-            }]),
-            encoding="utf-8",
-        )
-        assert len(list(parse_claude(claude_source))) == 1
-
-        grok_source = tmp_path / f"grok-{index}.json"
-        grok_source.write_text(
-            json.dumps({
-                "conversations": [{
-                    "conversation": rng.choice(values),
-                    "responses": [
-                        rng.choice(values),
-                        {"response": rng.choice(values)},
-                        {"response": {
-                            "sender": rng.choice(values),
-                            "message": rng.choice(values),
-                            "create_time": rng.choice(values),
-                        }},
-                    ],
-                }],
-            }),
-            encoding="utf-8",
-        )
-        assert len(list(parse_grok(grok_source))) == 1
-
-        chatgpt_source = tmp_path / f"chatgpt-{index}.json"
-        chatgpt_source.write_text(
-            json.dumps([{
-                "current_node": rng.choice(["n0", "missing", None]),
-                "mapping": {
-                    "n0": rng.choice(values),
-                    "n1": {
-                        "parent": rng.choice(["n0", "n1", None]),
-                        "message": rng.choice(values),
+    chatgpt_source = tmp_path / "chatgpt.json"
+    chatgpt_source.write_text(
+        json.dumps([{
+            "current_node": "n1",
+            "mapping": {
+                "n1": {
+                    "parent": None,
+                    "message": {
+                        "author": {"role": "user"},
+                        "content": {"parts": ["visible", {"image": "unsupported"}]},
                     },
-                },
-            }]),
-            encoding="utf-8",
-        )
-        assert len(list(parse_chatgpt(chatgpt_source))) == 1
+                }
+            },
+        }]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unsupported non-text content"):
+        list(parse_chatgpt(chatgpt_source))
+
+
+def test_parsers_ignore_unknown_fields_without_losing_known_messages(tmp_path):
+    chatgpt_source = tmp_path / "chatgpt.json"
+    chatgpt_source.write_text(
+        json.dumps([{
+            "id": "chat",
+            "title": "Unicode 日本語",
+            "current_node": "n1",
+            "unknown_future_field": {"value": "ignored"},
+            "mapping": {
+                "n1": {
+                    "parent": None,
+                    "message": {
+                        "author": {"role": "user"},
+                        "content": {"parts": ["Привет\\n世界 😀"]},
+                        "unknown_message_field": True,
+                    },
+                }
+            },
+        }]),
+        encoding="utf-8",
+    )
+
+    chat = next(parse_chatgpt(chatgpt_source))
+    assert chat.title == "Unicode 日本語"
+    assert chat.messages == [("user", "Привет\\n世界 😀")]
 
 
 def test_generated_exports_use_restrictive_permissions(tmp_path):
