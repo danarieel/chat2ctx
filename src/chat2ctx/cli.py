@@ -9,7 +9,7 @@ from pathlib import Path
 
 from chat2ctx import __version__
 from chat2ctx.converters import PARSERS, write_markdown
-from chat2ctx.scan import load_keywords, scan_path
+from chat2ctx.scan import load_keywords, scan_path_report
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -60,14 +60,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{args.source}: written {written}, skipped empty {skipped}")
             return 0
 
-        findings = scan_path(
-            args.path,
-            load_keywords(args.keywords),
-            args.exclude,
-            args.substring,
-        )
+        keywords = load_keywords(args.keywords)
+        report = scan_path_report(args.path, keywords, args.exclude, args.substring)
     except (OSError, ValueError) as error:
         parser.error(str(error))
+
+    findings = report.findings
+    if report.unscanned_files:
+        print(
+            "warning: scan incomplete; unscanned paths: "
+            + ", ".join(report.unscanned_files),
+            file=sys.stderr,
+        )
+    if report.binary_files:
+        print(
+            f"warning: skipped {report.binary_files} binary file(s) containing NUL bytes",
+            file=sys.stderr,
+        )
 
     if args.summary:
         for kind, count in Counter(finding.kind for finding in findings).most_common():
@@ -80,4 +89,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{finding.path}:{finding.line}  {finding.kind}  {finding.snippet}")
         print(f"findings: {len(findings)}", file=sys.stderr)
 
-    return 1 if findings else 0
+    if report.unscanned_files:
+        return 2
+    return 1 if any(finding.kind != "binary_skipped" for finding in findings) else 0
