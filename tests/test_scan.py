@@ -342,3 +342,70 @@ def test_scan_path_sanitizes_control_characters_in_displayed_paths(tmp_path):
     assert "\\n" not in findings[0].path
     assert "alice@example.org" not in findings[0].path
 
+
+
+
+def test_scan_path_fails_closed_when_nested_directory_cannot_be_read(tmp_path, monkeypatch):
+    import chat2ctx.scan as scanner
+
+    restricted = tmp_path / "alice@example.org"
+    restricted.mkdir()
+    original_scandir = scanner.os.scandir
+
+    def guarded_scandir(path):
+        if str(path) == str(restricted):
+            raise PermissionError("permission denied", str(path))
+        return original_scandir(path)
+
+    monkeypatch.setattr(scanner.os, "scandir", guarded_scandir)
+
+    with pytest.raises(ValueError, match="unable to scan path") as error:
+        scan_path(tmp_path)
+
+    assert "alice@example.org" not in str(error.value)
+
+
+def test_load_keywords_rejects_oversized_file(tmp_path, monkeypatch):
+    import chat2ctx.scan as scanner
+
+    source = tmp_path / "keywords.txt"
+    source.write_text("private", encoding="utf-8")
+    monkeypatch.setattr(scanner, "MAX_KEYWORD_BYTES", 3)
+
+    with pytest.raises(ValueError, match="keyword file exceeds"):
+        load_keywords(source)
+
+
+def test_load_keywords_rejects_invalid_utf8(tmp_path):
+    source = tmp_path / "keywords.txt"
+    source.write_bytes(b"private\\xff")
+
+    with pytest.raises(ValueError, match="not valid UTF-8"):
+        load_keywords(source)
+
+
+def test_scan_path_masks_possible_seed_phrase_in_filename(tmp_path):
+    phrase = "abandon ability able about above absent absorb abstract absurd accident account accuse"
+    source = tmp_path / f"{phrase}.txt"
+    source.write_text("ordinary content", encoding="utf-8")
+
+    findings = scan_path(source)
+
+    assert len(findings) == 1
+    assert findings[0].kind == "path_possible_seed_phrase"
+    assert phrase not in findings[0].path
+    assert phrase not in findings[0].snippet
+
+
+def test_scan_path_uses_deterministic_directory_order(tmp_path):
+    (tmp_path / "zeta").mkdir()
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / "zeta" / "z.txt").write_text("alice@example.org", encoding="utf-8")
+    (tmp_path / "alpha" / "a.txt").write_text("bob@example.org", encoding="utf-8")
+
+    findings = scan_path(tmp_path)
+
+    assert [finding.path for finding in findings if finding.kind == "email"] == [
+        "alpha/a.txt",
+        "zeta/z.txt",
+    ]
