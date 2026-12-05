@@ -5,20 +5,25 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SKIP_DIRS = {
     ".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist",
     ".ruff_cache", ".pytest_cache", ".mypy_cache",
 }
-MAX_BYTES = 10 * 1024 * 1024
 MAX_KEYWORD_BYTES = 1024 * 1024
 
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
+SECRET_ASSIGNMENT = re.compile(
+    r'''(?i)(?P<key>\b(?:github_token|client_secret|api[_-]?key|apikey|password|passwd|secret|token|пароль)\b)'''
+    r'''\s*[:=]\s*(?:"(?P<double>[^"\r\n]+)"|'(?P<single>[^'\r\n]+)'|(?P<bare>[^\s,;}\]]+))'''
+)
+
 # Earlier patterns win when spans overlap.
 PATTERNS = [
+    ("secret_assignment", SECRET_ASSIGNMENT),
     (
         "api_key",
         re.compile(
@@ -33,11 +38,11 @@ PATTERNS = [
     ("bearer_token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{12,}={0,2}")),
     (
         "jwt",
-        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+        re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
     ),
     (
         "private_key_header",
-        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"),
+        re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", re.IGNORECASE),
     ),
     ("eth_address", re.compile(r"\b0x[a-fA-F0-9]{40}\b")),
     ("tron_address", re.compile(r"\bT[1-9A-HJ-NP-Za-km-z]{33}\b")),
@@ -51,12 +56,6 @@ PATTERNS = [
         re.compile(
             r"(?<![\w+])(?:\+\d{1,3}|8)[\s\-.(]*\d{3}"
             r"[\s\-.)]*\d{3}[\s\-.]*\d{2}[\s\-.]*\d{2}(?!\d)"
-        ),
-    ),
-    (
-        "secret_assignment",
-        re.compile(
-            r"(?i)\b(?:password|passwd|secret|token|пароль)\b\s*[:=]\s*\S{4,}"
         ),
     ),
 ]
@@ -82,6 +81,15 @@ class Finding:
     kind: str
     snippet: str
     path: str = ""
+
+
+@dataclass
+class ScanReport:
+    """Complete scan outcome, including intentionally skipped and unreadable files."""
+
+    findings: list[Finding] = field(default_factory=list)
+    unscanned_files: list[str] = field(default_factory=list)
+    binary_files: int = 0
 
 
 def mask(value: str) -> str:
@@ -188,9 +196,15 @@ def scan_text(
 
         for kind, pattern in PATTERNS:
             for match in pattern.finditer(line):
-                if _free(taken, match.span()):
-                    taken.append(match.span())
-                    findings.append(Finding(line_number, kind, mask(match.group())))
+                if not _free(taken, match.span()):
+                    continue
+                taken.append(match.span())
+                if kind == "secret_assignment":
+                    value = match.group("double") or match.group("single") or match.group("bare")
+                    snippet = f"{match.group('key')} {mask(value)}"
+                else:
+                    snippet = mask(match.group())
+                findings.append(Finding(line_number, kind, snippet))
 
         words = re.findall(r"[A-Za-z]+", line)
         normalized_words = [word.casefold() for word in words]
@@ -210,7 +224,11 @@ def scan_text(
     return findings
 
 
-def _iter_scan_entries(path: Path, exclude: Iterable[str] = ()) -> Iterator[Path]:
+def _iter_scan_entries(
+    path: Path,
+    exclude: Iterable[str] = (),
+    errors: list[str] | None = None,
+) -> Iterator[Path]:
     """Yield eligible entries in deterministic order without following symlinks."""
     skip = SKIP_DIRS | {str(name) for name in exclude}
     if path.name in skip or path.name.endswith(".egg-info"):
@@ -221,31 +239,43 @@ def _iter_scan_entries(path: Path, exclude: Iterable[str] = ()) -> Iterator[Path
     if not path.is_dir() or path.is_symlink():
         return
 
-    def walk(directory: Path):
-        with os.scandir(directory) as iterator:
-            entries = sorted(iterator, key=lambda entry: entry.name)
+    def walk(directory: Path) -> Iterator[Path]:
+        try:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda entry: entry.name)
+        except OSError:
+            if errors is not None:
+                errors.append(_redact_path(str(directory)))
+                return
+            raise
         for entry in entries:
             if entry.name in skip or entry.name.endswith(".egg-info"):
                 continue
-            if entry.is_symlink():
-                continue
-            candidate = Path(entry.path)
-            if entry.is_dir(follow_symlinks=False):
-                yield candidate
-                yield from walk(candidate)
-            elif entry.is_file(follow_symlinks=False):
-                yield candidate
+            try:
+                if entry.is_symlink():
+                    continue
+                candidate = Path(entry.path)
+                if entry.is_dir(follow_symlinks=False):
+                    yield candidate
+                    yield from walk(candidate)
+                elif entry.is_file(follow_symlinks=False):
+                    yield candidate
+            except OSError:
+                if errors is not None:
+                    errors.append(_redact_path(entry.path))
+                    continue
+                raise
 
     yield from walk(path)
 
 
-def scan_path(
+def scan_path_report(
     path: str | Path,
     keywords: Iterable[str] = (),
     exclude: Iterable[str] = (),
     substring: bool = False,
-) -> list[Finding]:
-    """Scan a file or directory; displayed paths are relative and PII-redacted."""
+) -> ScanReport:
+    """Scan a path and report all findings plus files that could not be inspected."""
     root = Path(path)
     normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
     safe_root = _redact_path(str(root), normalized_keywords)
@@ -258,58 +288,65 @@ def scan_path(
         raise FileNotFoundError(f"scan target does not exist: {safe_root}")
     if not root.is_file() and not root.is_dir():
         raise ValueError(f"not a regular file or directory: {safe_root}")
-    results: list[Finding] = []
+
+    report = ScanReport()
     skipped_names = SKIP_DIRS | {str(name) for name in exclude}
-    if (
-        root.is_dir()
-        and root.name not in skipped_names
-        and not root.name.endswith(".egg-info")
-    ):
+    if root.is_dir() and root.name not in skipped_names and not root.name.endswith(".egg-info"):
         root_path = _redact_path(root.name, normalized_keywords)
         for finding in scan_text(root.name, normalized_keywords, substring):
             finding.kind = f"path_{finding.kind}"
             finding.line = 0
             finding.path = root_path
-            results.append(finding)
+            report.findings.append(finding)
 
-    try:
-        for entry in _iter_scan_entries(root, exclude):
-            display_path = entry.name if root.is_file() else str(entry.relative_to(root))
-            safe_path = _redact_path(display_path, normalized_keywords)
-            name_findings = scan_text(entry.name, normalized_keywords, substring)
-            if Path(entry.name).suffix:
-                name_findings.extend(
-                    finding
-                    for finding in scan_text(
-                        Path(entry.name).stem, normalized_keywords, substring
-                    )
-                    if finding.kind == "possible_seed_phrase"
-                )
-            for finding in name_findings:
-                finding.kind = f"path_{finding.kind}"
-                finding.line = 0
-                finding.path = safe_path
-                results.append(finding)
+    for entry in _iter_scan_entries(root, exclude, report.unscanned_files):
+        display_path = entry.name if root.is_file() else str(entry.relative_to(root))
+        safe_path = _redact_path(display_path, normalized_keywords)
+        name_findings = scan_text(entry.name, normalized_keywords, substring)
+        if Path(entry.name).suffix:
+            name_findings.extend(
+                finding
+                for finding in scan_text(Path(entry.name).stem, normalized_keywords, substring)
+                if finding.kind == "possible_seed_phrase"
+            )
+        for finding in name_findings:
+            finding.kind = f"path_{finding.kind}"
+            finding.line = 0
+            finding.path = safe_path
+            report.findings.append(finding)
 
-            if not entry.is_file():
-                continue
+        if not entry.is_file():
+            continue
+        try:
             with entry.open("rb") as stream:
-                data = stream.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
-            if b"\x00" in data[:4096]:
-                results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
+                header = stream.read(4096)
+            if b"\x00" in header:
+                report.binary_files += 1
+                report.findings.append(
+                    Finding(0, "binary_skipped", "content not inspected", safe_path)
+                )
                 continue
-            try:
-                decoded = data.decode("utf-8")
-            except UnicodeDecodeError:
-                raise ValueError(
-                    f"file is not valid UTF-8; refusing to scan: {safe_path}"
-                ) from None
-            for finding in scan_text(decoded, normalized_keywords, substring):
-                finding.path = safe_path
-                results.append(finding)
-    except OSError as error:
-        safe_error_path = _redact_path(str(error.filename or root), normalized_keywords)
-        raise ValueError(f"unable to scan path: {safe_error_path}") from None
-    return results
+            with entry.open("r", encoding="utf-8", newline="") as stream:
+                for line_number, line in enumerate(stream, 1):
+                    for finding in scan_text(line, normalized_keywords, substring):
+                        finding.line = line_number
+                        finding.path = safe_path
+                        report.findings.append(finding)
+        except (OSError, UnicodeDecodeError):
+            report.unscanned_files.append(safe_path)
+
+    return report
+
+
+def scan_path(
+    path: str | Path,
+    keywords: Iterable[str] = (),
+    exclude: Iterable[str] = (),
+    substring: bool = False,
+) -> list[Finding]:
+    """Compatibility wrapper returning findings or raising on an incomplete scan."""
+    report = scan_path_report(path, keywords, exclude, substring)
+    if report.unscanned_files:
+        paths = ", ".join(report.unscanned_files)
+        raise ValueError(f"unable to scan path(s): {paths}")
+    return report.findings
