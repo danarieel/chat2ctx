@@ -5,14 +5,34 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "chat2ctx"
 version = "0.1.0"
-description = "Convert AI chat exports (ChatGPT, Claude, Grok) to Markdown and scan them for sensitive data before sharing."
+description = "Convert AI chat exports to Markdown and scan files for sensitive-data patterns."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+keywords = ["chatgpt", "claude", "grok", "markdown", "privacy", "security", "cli"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Text Processing",
+]
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/danarieel/chat2ctx"
+Repository = "https://github.com/danarieel/chat2ctx"
+Issues = "https://github.com/danarieel/chat2ctx/issues"
+
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "ruff==0.17.6"]
+dev = ["pip-audit==2.10.1", "pytest==9.2.0", "ruff==0.17.6"]
 
 [project.scripts]
 chat2ctx = "chat2ctx.cli:main"
