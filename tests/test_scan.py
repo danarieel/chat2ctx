@@ -590,3 +590,15 @@ def test_sample_directory_contains_only_reviewed_fixtures():
         "keywords.txt",
     ]
     assert scan_path(sample) == []
+
+
+def test_cli_reports_binary_skip_count_only_on_stderr(tmp_path, capsys):
+    source = tmp_path / "binary.dat"
+    source.write_bytes(b"\x89PNG\x00synthetic binary")
+    result = main(["scan", str(source), "--json"])
+    captured = capsys.readouterr()
+
+    assert result == 0
+    assert "skipped 1 binary file" in captured.err
+    payload = json.loads(captured.out)
+    assert [item["kind"] for item in payload] == ["binary_skipped"]
