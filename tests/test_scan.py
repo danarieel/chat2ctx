@@ -409,3 +409,18 @@ def test_scan_path_uses_deterministic_directory_order(tmp_path):
         "alpha/a.txt",
         "zeta/z.txt",
     ]
+
+
+def test_scan_path_rejects_symlink_ancestor(tmp_path):
+    target = tmp_path / "outside"
+    target.mkdir()
+    source = target / "clean.txt"
+    source.write_text("ordinary content", encoding="utf-8")
+    link = tmp_path / "parent-link"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlinks are unavailable on this platform")
+
+    with pytest.raises(ValueError, match="symbolic link"):
+        scan_path(link / "clean.txt")
