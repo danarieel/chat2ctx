@@ -19,7 +19,7 @@ The project focuses on text-based exports and best-effort detection. It is not a
 - Scan for custom keywords supplied in a UTF-8 text file.
 - Fully mask detected values in findings. Snippets contain a redaction marker and value length, not surrounding source text.
 - Skip symbolic links and common cache/build directories; report binary files as uninspected.
-- Apply bounded input sizes and JSON nesting limits.
+- Bound export parsing and keyword-file sizes; scan text files incrementally without a fixed file-size cap.
 - Avoid overwriting existing Markdown output files and use restrictive POSIX permissions.
 
 ## Installation
@@ -112,9 +112,9 @@ By default, findings are written to stdout and the total finding count is writte
 
 | Code | Meaning |
 |---|---|
-| `0` | Scan completed with no findings, or conversion completed successfully |
-| `1` | Scan completed and one or more findings were detected |
-| `2` | Invalid arguments, malformed input, or an I/O/parse error |
+| `0` | Scan completed without findings (binary files containing NUL bytes are reported as skipped); conversion completed successfully |
+| `1` | Scan completed and one or more sensitive-data findings were detected |
+| `2` | Invalid arguments, an error, or an incomplete scan (for example, an unreadable file) |
 
 ## Supported Formats
 
@@ -178,10 +178,10 @@ The scanner does not include surrounding source lines in snippets. A path-only f
 
 - All parsing, conversion, and scanning happen locally. No network calls are made by the application.
 - Export files are limited to 100 MiB each. JSON nesting deeper than 1,000 containers is rejected.
-- Scanned files are limited to 10 MiB each. Files containing a NUL byte in the first 4 KiB are classified as `binary_skipped`.
+- Text files are scanned incrementally without a fixed file-size limit. Files containing a NUL byte in the first 4 KiB are classified as `binary_skipped` and counted in a stderr warning.
 - Custom keyword files are limited to 1 MiB and must be valid UTF-8.
 - Invalid UTF-8 scan input is rejected rather than partially scanned.
-- Directory traversal is deterministic, does not intentionally follow symbolic links, and fails on filesystem traversal/read errors.
+- Directory traversal is deterministic and does not intentionally follow symbolic links. Unreadable files and traversal errors are reported as unscanned; the CLI exits with code `2`.
 - Findings mask the complete detected match. The displayed replacement includes only the match length.
 - Markdown output is created exclusively, so an existing file is not overwritten.
 - GitHub Actions scans the complete Git history with Gitleaks.
@@ -228,7 +228,7 @@ docker run --rm \
 Scan a mounted directory:
 
 ```bash
-docker run --rm \
+docker run --rm --read-only --tmpfs /tmp \
   -v "$PWD/export:/data:ro" \
   chat2ctx:0.1.0 scan /data --json
 ```
@@ -258,14 +258,14 @@ python -m compileall -q src tests
 ruff check .
 python -m pytest -q
 pip-audit .
-chat2ctx scan . --exclude tests --exclude sample --exclude .git --exclude README.md
+chat2ctx scan . --exclude tests --exclude .git --exclude README.md
 ```
 
 ## Testing
 
 The test suite uses synthetic data only. It covers supported export layouts, malformed and oversized JSON, nesting limits, Unicode content and paths, duplicate messages, unsupported content, output collisions, symlink handling, permissions, scanner detection and masking, invalid encodings, directory traversal errors, CLI exit codes, and stdout/stderr behavior.
 
-CI tests Python 3.10, 3.11, 3.12, and 3.13. It runs compilation, Ruff, pytest, dependency consistency and vulnerability audits, builds a wheel, installs and invokes the wheel outside the source tree, and scans tracked source files. A separate Docker job verifies the entrypoint on a read-only filesystem, non-root execution, and conversion through an explicit writable mount.
+CI tests Python 3.10, 3.11, 3.12, and 3.13. It runs compilation, Ruff, pytest, dependency consistency and vulnerability audits, builds a wheel, installs and invokes the wheel outside the source tree, and scans tracked source files including the synthetic `sample/` fixtures. A separate Docker job verifies the entrypoint on a read-only filesystem, non-root execution, and conversion through an explicit writable mount.
 
 ## License
 
