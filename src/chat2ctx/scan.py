@@ -1,4 +1,4 @@
-"""Best-effort scanner for sensitive data. It prints masked snippets only."""
+"""Best-effort scanner for sensitive data. It emits masked findings only."""
 
 from __future__ import annotations
 
@@ -6,19 +6,35 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".ruff_cache", ".pytest_cache"}
+SKIP_DIRS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist",
+    ".ruff_cache", ".pytest_cache", ".mypy_cache",
+}
 MAX_BYTES = 10 * 1024 * 1024
 
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
-# Order matters: earlier matches win when spans overlap.
+# Earlier patterns win when spans overlap.
 PATTERNS = [
     (
         "api_key",
         re.compile(
-            r"\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}"
+            r"\b(?:sk-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{16,}"
+            r"|gh[opusr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20,}"
+            r"|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}"
+            r"|rk_(?:live|test)_[A-Za-z0-9]{16,}"
+            r"|AIza[0-9A-Za-z_-]{35}|ya29\.[0-9A-Za-z_-]{20,}"
             r"|xox[baprs]-[A-Za-z0-9-]{10,})"
         ),
+    ),
+    ("bearer_token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/-]{12,}={0,2}")),
+    (
+        "jwt",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    ),
+    (
+        "private_key_header",
+        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"),
     ),
     ("eth_address", re.compile(r"\b0x[a-fA-F0-9]{40}\b")),
     ("tron_address", re.compile(r"\bT[1-9A-HJ-NP-Za-km-z]{33}\b")),
@@ -30,17 +46,31 @@ PATTERNS = [
     (
         "phone",
         re.compile(
-            r"(?<![\w+])(?:\+\d{1,3}|8)[\s\-.(]*\d{3}[\s\-.)]*\d{3}[\s\-.]*\d{2}[\s\-.]*\d{2}(?!\d)"
+            r"(?<![\w+])(?:\+\d{1,3}|8)[\s\-.(]*\d{3}"
+            r"[\s\-.)]*\d{3}[\s\-.]*\d{2}[\s\-.]*\d{2}(?!\d)"
         ),
     ),
     (
         "secret_assignment",
-        re.compile(r"(?i)\b(?:password|passwd|secret|token|пароль)\b\s*[:=]\s*\S{4,}"),
+        re.compile(
+            r"(?i)\b(?:password|passwd|secret|token|пароль)\b\s*[:=]\s*\S{4,}"
+        ),
     ),
 ]
 
-SEED_WORD = re.compile(r"[a-z]{3,8}")
+SEED_WORD = re.compile(r"[a-z]{3,8}", re.IGNORECASE)
+SEED_LINE = re.compile(r"^[A-Za-z]+(?:[\s,]+[A-Za-z]+)*$")
 SEED_LENGTHS = (12, 15, 18, 21, 24)
+COMMON_PROSE_WORDS = {
+    "and", "are", "because", "before", "between", "but", "can", "could",
+    "during", "each", "every", "for", "from", "have", "has", "how", "into",
+    "its", "just", "many", "more", "most", "much", "not", "off", "often",
+    "only", "other", "our", "over", "per", "same", "should", "since", "some",
+    "such", "than", "that", "the", "their", "them", "then", "there", "these",
+    "they", "this", "those", "through", "too", "under", "very", "was", "were",
+    "what", "when", "where", "which", "while", "who", "why", "will", "with",
+    "would", "you", "your",
+}
 
 
 @dataclass
@@ -52,92 +82,186 @@ class Finding:
 
 
 def mask(value: str) -> str:
-    if len(value) <= 8:
-        return "*" * len(value)
-    return f"{value[:2]}...{value[-2:]} (len {len(value)})"
+    """Return a short, non-reversible preview of a detected value."""
+    return f"[REDACTED; len={len(value)}]"
 
 
 def luhn_ok(digits: str) -> bool:
+    """Validate a numeric identifier using the Luhn checksum."""
     total = 0
-    for i, ch in enumerate(reversed(digits)):
-        d = int(ch)
-        if i % 2:
-            d *= 2
-            if d > 9:
-                d -= 9
-        total += d
+    for index, char in enumerate(reversed(digits)):
+        digit = int(char)
+        if index % 2:
+            digit *= 2
+            if digit > 9:
+                digit -= 9
+        total += digit
     return total % 10 == 0
 
 
 def load_keywords(path: Path | None) -> list[str]:
+    """Load case-insensitive custom terms, ignoring comments and duplicates."""
     if path is None:
         return []
-    words = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            words.append(line.lower())
+    words: list[str] = []
+    seen: set[str] = set()
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        word = raw_line.strip().casefold()
+        if word and not word.startswith("#") and word not in seen:
+            words.append(word)
+            seen.add(word)
     return words
 
 
-def _keyword_hit(kw: str, lowered: str, substring: bool) -> bool:
+def _keyword_hit(keyword: str, lowered: str, substring: bool) -> bool:
     if substring:
-        return kw in lowered
-    return re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", lowered) is not None
+        return keyword in lowered
+    return re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", lowered) is not None
 
 
 def _free(taken: list[tuple[int, int]], span: tuple[int, int]) -> bool:
-    return all(span[1] <= a or span[0] >= b for a, b in taken)
+    return all(span[1] <= start or span[0] >= end for start, end in taken)
+
+
+def _redact_path(path: str, keywords=()) -> str:
+    """Mask common PII, card numbers, and configured keywords in displayed paths."""
+    path = CARD.sub(
+        lambda match: mask(match.group())
+        if luhn_ok(re.sub(r"\D", "", match.group()))
+        else match.group(),
+        path,
+    )
+    for _, pattern in PATTERNS:
+        path = pattern.sub(lambda match: mask(match.group()), path)
+    for keyword in keywords:
+        if not keyword:
+            continue
+        expression = re.escape(str(keyword))
+        path = re.sub(
+            expression,
+            lambda match: mask(match.group()),
+            path,
+            flags=re.IGNORECASE,
+        )
+    return re.sub(
+        r"[\x00-\x1f\x7f\u0080-\u009f\u2028\u2029\u200b\u202a-\u202e\u2066-\u2069]",
+        " ",
+        path,
+    )
 
 
 def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
+    """Scan text line by line and return findings with masked snippets."""
     findings: list[Finding] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
+
+    for line_number, line in enumerate(text.splitlines(), 1):
         taken: list[tuple[int, int]] = []
 
-        for m in CARD.finditer(line):
-            digits = re.sub(r"\D", "", m.group())
-            if 13 <= len(digits) <= 19 and luhn_ok(digits) and _free(taken, m.span()):
-                taken.append(m.span())
-                findings.append(Finding(lineno, "card_number", mask(m.group())))
+        for match in CARD.finditer(line):
+            digits = re.sub(r"\D", "", match.group())
+            if 13 <= len(digits) <= 19 and luhn_ok(digits) and _free(taken, match.span()):
+                taken.append(match.span())
+                findings.append(Finding(line_number, "card_number", mask(match.group())))
 
-        for kind, rx in PATTERNS:
-            for m in rx.finditer(line):
-                if _free(taken, m.span()):
-                    taken.append(m.span())
-                    findings.append(Finding(lineno, kind, mask(m.group())))
+        for kind, pattern in PATTERNS:
+            for match in pattern.finditer(line):
+                if _free(taken, match.span()):
+                    taken.append(match.span())
+                    findings.append(Finding(line_number, kind, mask(match.group())))
 
-        words = line.split()
-        if len(words) in SEED_LENGTHS and all(SEED_WORD.fullmatch(w) for w in words):
-            findings.append(Finding(lineno, "possible_seed_phrase", f"{len(words)} words"))
+        words = re.findall(r"[A-Za-z]+", line)
+        normalized_words = [word.casefold() for word in words]
+        if (
+            SEED_LINE.fullmatch(line.strip())
+            and len(words) in SEED_LENGTHS
+            and all(SEED_WORD.fullmatch(word) for word in words)
+            and not (set(normalized_words) & COMMON_PROSE_WORDS)
+        ):
+            findings.append(Finding(line_number, "possible_seed_phrase", f"{len(words)} words"))
 
-        lowered = line.lower()
-        for kw in keywords:
-            if _keyword_hit(kw, lowered, substring):
-                findings.append(Finding(lineno, "keyword", kw))
+        lowered = line.casefold()
+        for keyword in normalized_keywords:
+            if _keyword_hit(keyword, lowered, substring):
+                findings.append(Finding(line_number, "keyword", mask(keyword)))
+
     return findings
 
 
-def _iter_files(path: Path, exclude=()):
-    if path.is_file():
+def _iter_scan_entries(path: Path, exclude=()):
+    """Yield each eligible directory and regular file once, without following symlinks."""
+    skip = SKIP_DIRS | {str(name) for name in exclude}
+    if path.name in skip or path.name.endswith(".egg-info"):
+        return
+    if path.is_file() and not path.is_symlink():
         yield path
         return
-    skip = SKIP_DIRS | set(exclude)
-    for p in sorted(path.rglob("*")):
-        if p.is_file() and not (set(p.relative_to(path).parts) & skip):
-            yield p
+    if not path.is_dir() or path.is_symlink():
+        return
+
+    for candidate in sorted(path.rglob("*")):
+        if candidate.is_symlink():
+            continue
+        parts = candidate.relative_to(path).parts
+        if (
+            not (set(parts) & skip)
+            and not any(part.endswith(".egg-info") for part in parts)
+            and (candidate.is_dir() or candidate.is_file())
+        ):
+            yield candidate
 
 
 def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Finding]:
-    """Scan a file or folder. `exclude` holds folder/file names to skip anywhere in the tree."""
+    """Scan a file or directory; displayed paths are relative and PII-redacted."""
+    root = Path(path)
+    normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
+    safe_root = _redact_path(str(root), normalized_keywords)
+    if not root.exists():
+        raise FileNotFoundError(f"scan target does not exist: {safe_root}")
+    if root.is_symlink():
+        raise ValueError(f"refusing to scan a symbolic link: {safe_root}")
+    if not root.is_file() and not root.is_dir():
+        raise ValueError(f"not a regular file or directory: {safe_root}")
     results: list[Finding] = []
-    for fp in _iter_files(Path(path), exclude):
-        if fp.stat().st_size > MAX_BYTES:
+    skipped_names = SKIP_DIRS | {str(name) for name in exclude}
+    if (
+        root.is_dir()
+        and root.name not in skipped_names
+        and not root.name.endswith(".egg-info")
+    ):
+        root_path = _redact_path(root.name, normalized_keywords)
+        for finding in scan_text(root.name, normalized_keywords, substring):
+            finding.kind = f"path_{finding.kind}"
+            finding.line = 0
+            finding.path = root_path
+            results.append(finding)
+
+    for entry in _iter_scan_entries(root, exclude):
+        display_path = entry.name if root.is_file() else str(entry.relative_to(root))
+        safe_path = _redact_path(display_path, normalized_keywords)
+        for finding in scan_text(entry.name, normalized_keywords, substring):
+            finding.kind = f"path_{finding.kind}"
+            finding.line = 0
+            finding.path = safe_path
+            results.append(finding)
+
+        if not entry.is_file():
             continue
-        data = fp.read_bytes()
+        with entry.open("rb") as stream:
+            data = stream.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
         if b"\0" in data[:4096]:
+            results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
             continue
-        for f in scan_text(data.decode("utf-8", errors="ignore"), keywords, substring):
-            f.path = str(fp)
-            results.append(f)
+        try:
+            decoded = data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ValueError(
+                f"file is not valid UTF-8; refusing to scan: {safe_path}"
+            ) from error
+        for finding in scan_text(decoded, normalized_keywords, substring):
+            finding.path = safe_path
+            results.append(finding)
+
     return results

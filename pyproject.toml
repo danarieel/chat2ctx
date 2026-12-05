@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==80.9.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,11 +8,11 @@ version = "0.1.0"
 description = "Convert AI chat exports (ChatGPT, Claude, Grok) to Markdown and scan them for sensitive data before sharing."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
 
 [project.scripts]
 chat2ctx = "chat2ctx.cli:main"

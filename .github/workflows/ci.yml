@@ -1,19 +1,53 @@
 name: ci
+
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.12"]
+        python-version: ["3.10", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - run: pip install -e ".[dev]"
-      - run: ruff check .
-      - run: pytest
-      - run: chat2ctx scan . --exclude tests --exclude sample
+          cache: pip
+      - name: Install package and development tools
+        run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
+      - name: Compile source and tests
+        run: python -m compileall -q src tests
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        run: python -m pytest -q
+      - name: Build wheel
+        run: python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Scan tracked source files
+        run: chat2ctx scan . --exclude tests --exclude sample --exclude .git
+
+
+  docker:
+    name: Build and verify Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Build image
+        run: docker build --pull -t chat2ctx:ci .
+      - name: Verify CLI entrypoint
+        run: docker run --rm chat2ctx:ci --version
+      - name: Verify non-root runtime
+        run: docker run --rm --entrypoint sh chat2ctx:ci -c 'test "$(id -u)" -ne 0'
