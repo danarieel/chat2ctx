@@ -13,7 +13,7 @@ lint:
 	ruff check .
 
 audit:
-	pip-audit --skip-editable
+	pip-audit .
 
 check: compile lint test audit
 	chat2ctx scan . --exclude tests --exclude sample --exclude .git
