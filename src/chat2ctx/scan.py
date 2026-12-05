@@ -17,7 +17,7 @@ MAX_KEYWORD_BYTES = 1024 * 1024
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
 SECRET_ASSIGNMENT = re.compile(
-    r'''(?i)(?P<key>\b(?:github_token|client_secret|api[_-]?key|apikey|password|passwd|secret|token|пароль)\b)'''
+    r'''(?i)(?P<key>\b(?:github_token|client_secret|api[_-]?key|apikey|password|passwd|secret|token|пароль)\b)["']?'''
     r'''\s*[:=]\s*(?:"(?P<double>[^"\r\n]+)"|'(?P<single>[^'\r\n]+)'|(?P<bare>[^\s,;}\]]+))'''
 )
 
