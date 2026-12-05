@@ -290,8 +290,6 @@ def test_write_markdown_rejects_symlink_ancestor_directory(tmp_path):
     assert list(target.iterdir()) == []
 
 
-
-
 @pytest.mark.parametrize("contents", ["", "{", "{invalid json}"])
 def test_claude_rejects_empty_and_malformed_json(tmp_path, contents):
     source = tmp_path / "conversations.json"
