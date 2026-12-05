@@ -148,7 +148,9 @@ def parse_chatgpt(src: str | Path) -> Iterator[Chat]:
 
         for conversation_index, conversation in enumerate(payload):
             if not isinstance(conversation, dict):
-                raise ValueError(f"conversation {conversation_index} must be an object in {file_path}")
+                raise ValueError(
+                    f"conversation {conversation_index} must be an object in {file_path}"
+                )
             nodes = conversation.get("mapping")
             if not isinstance(nodes, dict):
                 raise ValueError(f"conversation mapping must be an object in {file_path}")
