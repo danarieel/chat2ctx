@@ -32,7 +32,7 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
       - name: Audit installed dependencies
-        run: pip-audit --skip-editable
+        run: pip-audit .
       - name: Compile source and tests
         run: python -m compileall -q src tests
       - name: Lint
