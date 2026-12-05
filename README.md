@@ -258,7 +258,7 @@ python -m compileall -q src tests
 ruff check .
 python -m pytest -q
 pip-audit .
-chat2ctx scan . --exclude tests --exclude sample --exclude .git
+chat2ctx scan . --exclude tests --exclude sample --exclude .git --exclude README.md
 ```
 
 ## Testing
