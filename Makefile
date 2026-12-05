@@ -16,4 +16,4 @@ audit:
 	pip-audit .
 
 check: compile lint test audit
-	chat2ctx scan . --exclude tests --exclude sample --exclude .git --exclude README.md
+	chat2ctx scan . --exclude tests --exclude .git --exclude README.md
