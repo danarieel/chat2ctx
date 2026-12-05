@@ -49,7 +49,7 @@ jobs:
           "$RUNNER_TEMP/chat2ctx-venv/bin/chat2ctx" --version
           "$RUNNER_TEMP/chat2ctx-venv/bin/python" -c "import chat2ctx; print(chat2ctx.__file__)"
       - name: Scan tracked source files
-        run: chat2ctx scan . --exclude tests --exclude sample --exclude .git --exclude README.md
+        run: chat2ctx scan . --exclude tests --exclude .git --exclude README.md
 
 
   docker:
