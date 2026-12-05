@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,7 +135,7 @@ def _free(taken: list[tuple[int, int]], span: tuple[int, int]) -> bool:
     return all(span[1] <= start or span[0] >= end for start, end in taken)
 
 
-def _redact_path(path: str, keywords=()) -> str:
+def _redact_path(path: str, keywords: Iterable[str] = ()) -> str:
     """Mask common PII, card numbers, and configured keywords in displayed paths."""
     path = CARD.sub(
         lambda match: mask(match.group())
@@ -163,7 +164,9 @@ def _redact_path(path: str, keywords=()) -> str:
     )
 
 
-def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
+def scan_text(
+    text: str, keywords: Iterable[str] = (), substring: bool = False
+) -> list[Finding]:
     """Scan text line by line and return findings with masked snippets."""
     findings: list[Finding] = []
     normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
@@ -201,7 +204,7 @@ def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
     return findings
 
 
-def _iter_scan_entries(path: Path, exclude=()):
+def _iter_scan_entries(path: Path, exclude: Iterable[str] = ()) -> Iterator[Path]:
     """Yield eligible entries in deterministic order without following symlinks."""
     skip = SKIP_DIRS | {str(name) for name in exclude}
     if path.name in skip or path.name.endswith(".egg-info"):
@@ -230,15 +233,23 @@ def _iter_scan_entries(path: Path, exclude=()):
     yield from walk(path)
 
 
-def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Finding]:
+def scan_path(
+    path: str | Path,
+    keywords: Iterable[str] = (),
+    exclude: Iterable[str] = (),
+    substring: bool = False,
+) -> list[Finding]:
     """Scan a file or directory; displayed paths are relative and PII-redacted."""
     root = Path(path)
     normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
     safe_root = _redact_path(str(root), normalized_keywords)
+    absolute_root = Path(os.path.abspath(root))
+    for component in (absolute_root, *absolute_root.parents):
+        if component.is_symlink():
+            safe_component = _redact_path(str(component), normalized_keywords)
+            raise ValueError(f"refusing to scan through a symbolic link: {safe_component}")
     if not root.exists():
         raise FileNotFoundError(f"scan target does not exist: {safe_root}")
-    if root.is_symlink():
-        raise ValueError(f"refusing to scan a symbolic link: {safe_root}")
     if not root.is_file() and not root.is_dir():
         raise ValueError(f"not a regular file or directory: {safe_root}")
     results: list[Finding] = []
