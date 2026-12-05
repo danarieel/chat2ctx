@@ -136,9 +136,9 @@ def parse_chatgpt(src) -> Iterator[Chat]:
         if not isinstance(payload, list):
             raise ValueError(f"expected a JSON array in {file_path}")
 
-        for conversation in payload:
+        for conversation_index, conversation in enumerate(payload):
             if not isinstance(conversation, dict):
-                raise ValueError(f"conversation {len(chain) if 'chain' in locals() else 0} must be an object")
+                raise ValueError(f"conversation {conversation_index} must be an object in {file_path}")
             nodes = conversation.get("mapping")
             if not isinstance(nodes, dict):
                 raise ValueError(f"conversation mapping must be an object in {file_path}")
