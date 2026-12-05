@@ -1,255 +1,94 @@
 # chat2ctx
 
-Конвертация экспортов ChatGPT, Claude и Grok в Markdown. Проверка исходных файлов и результата на распространённые признаки чувствительных данных перед публикацией.
+A local Python CLI for converting ChatGPT, Claude, and Grok conversation exports into Markdown, then scanning files and paths for common sensitive-data patterns.
 
-[English](#english) | [Русский](#русский)
+## Description
 
----
+**chat2ctx** is an installable command-line package with no runtime dependencies outside the Python standard library. Conversion and scanning run locally; conversation exports are not uploaded to external services.
 
-## Русский
+The project focuses on text-based exports and best-effort detection. It is not a DLP product, malware scanner, or guarantee that a file is safe to share.
 
-### Что это
+## Features
 
-**chat2ctx** — локальная CLI-утилита на Python для преобразования экспортов переписок ChatGPT, Claude и Grok в отдельные Markdown-файлы. Дополнительно она проверяет файлы и каталоги на распространённые шаблоны персональных данных и секретов.
+- Convert ChatGPT, Claude, and Grok exports into one Markdown file per conversation.
+- Follow the selected ChatGPT conversation branch using `current_node`.
+- Preserve message order and duplicate messages; normalize known user and assistant roles.
+- Sort Grok responses by supported timestamps.
+- Scan file contents, file names, directory names, and the selected root directory name.
+- Detect common email, phone, payment-card, selected crypto-address, API-token, Bearer-token, JWT, private-key-header, secret-assignment, and possible recovery-phrase patterns.
+- Scan for custom keywords supplied in a UTF-8 text file.
+- Fully mask detected values in findings. Snippets contain a redaction marker and value length, not surrounding source text.
+- Skip symbolic links and common cache/build directories; report binary files as uninspected.
+- Apply bounded input sizes and JSON nesting limits.
+- Avoid overwriting existing Markdown output files and use restrictive POSIX permissions.
 
-Во время работы данные остаются на компьютере: утилита не отправляет экспорты во внешние сервисы и не требует runtime-зависимостей за пределами стандартной библиотеки Python.
+## Installation
 
-Сканер использует эвристики и регулярные выражения. Это не DLP-система и не гарантия безопасности публикации. Всегда проверяйте результаты и сами файлы вручную.
+Requires Python 3.10 or newer.
 
-### Возможности
-
-- Конвертация экспортов ChatGPT, Claude и Grok: один Markdown-файл на один диалог.
-- Для ChatGPT учитывается выбранная ветка диалога через `current_node`.
-- Поддерживаются известные роли пользователя и ассистента; служебные сообщения игнорируются.
-- Ответы Grok сортируются по поддерживаемым временным меткам.
-- Проверка содержимого файлов, имён файлов и каталогов, включая пустые вложенные каталоги и имя корневого каталога.
-- Поиск email, телефонных номеров, номеров карт с проверкой Luhn, некоторых криптоадресов, API-токенов, Bearer-токенов, JWT, заголовков приватных ключей, присваиваний секретов, возможных seed-фраз и пользовательских ключевых слов.
-- Полное маскирование обнаруженных значений в терминальном и JSON-выводе. Сохраняется только длина значения.
-- Пропуск распространённых кэш-каталогов и символических ссылок; бинарные файлы отмечаются как непроверенные.
-- Ограничения размера входных файлов и глубины JSON, чтобы некорректные или чрезмерно большие данные не считались успешно обработанными.
-
-### Стек
-
-- Python 3.10+
-- Стандартная библиотека Python во время выполнения
-- pytest и Ruff для разработки
-- GitHub Actions для CI
-- Docker
-
-### Требования
-
-- Python 3.10 или новее.
-- Для установки из исходников: pip.
-- Docker — опционально, если удобнее запускать утилиту в контейнере.
-- API-ключи и переменные окружения не требуются.
-
-### Быстрый старт
-
-Клонировать репозиторий и установить пакет в editable-режиме:
+Install from the repository:
 
 ```bash
 git clone https://github.com/danarieel/chat2ctx.git
 cd chat2ctx
-python -m pip install -e .
+python -m pip install .
 ```
 
-Конвертировать экспорт Claude, ChatGPT или Grok:
-
-```bash
-chat2ctx convert claude ./export/claude -o ./out/claude
-chat2ctx convert chatgpt ./export/chatgpt -o ./out/chatgpt
-chat2ctx convert grok ./export/grok -o ./out/grok
-```
-
-Проверить сгенерированные Markdown-файлы:
-
-```bash
-chat2ctx scan ./out --keywords ./sample/keywords.txt
-```
-
-Проверить репозиторий перед публикацией:
-
-```bash
-chat2ctx scan . --exclude tests --exclude sample --exclude .git
-```
-
-### Команды
-
-#### Конвертация
-
-```text
-chat2ctx convert {chatgpt,claude,grok} INPUT --output OUTPUT
-```
-
-- `INPUT` — JSON-файл или каталог экспорта; точная поддерживаемая структура зависит от источника.
-- `-o, --output` — обязательный каталог для результата.
-- Для каждого диалога создаётся отдельный Markdown-файл.
-- Пустые диалоги пропускаются.
-- Существующие файлы не перезаписываются. Для новых файлов используются ограничительные права доступа на POSIX-системах.
-
-#### Сканирование
-
-```text
-chat2ctx scan PATH [--keywords FILE] [--exclude NAME ...]
-                  [--substring] [--summary | --json]
-```
-
-| Параметр | Описание |
-|---|---|
-| `PATH` | Файл или каталог для проверки |
-| `--keywords FILE` | UTF-8-файл с пользовательскими ключевыми словами, по одному на строку |
-| `--exclude NAME` | Пропустить файл или каталог с точным именем; параметр можно повторять |
-| `--substring` | Искать ключевые слова внутри других слов; по умолчанию совпадение целиком |
-| `--summary` | Вывести только количество находок каждого типа |
-| `--json` | Вывести результаты в JSON |
-
-`--summary` и `--json` взаимоисключающие. Параметр `--exclude` сопоставляет только точное имя файла или каталога на любой глубине. Это не glob-шаблон и не фильтр по относительному пути.
-
-Ключевые слова нечувствительны к регистру. Пустые строки и строки, начинающиеся с `#`, игнорируются.
-
-### Коды завершения
-
-| Код | Значение |
-|---|---|
-| `0` | Находок нет |
-| `1` | Обнаружена одна или несколько находок |
-| `2` | Некорректный ввод, ошибка ввода-вывода или разбора данных (стандартное поведение argparse) |
-
-### Поддерживаемые форматы экспортов
-
-- **ChatGPT:** JSON-файл с произвольным именем либо каталог, содержащий один или несколько файлов `conversations*.json`.
-- **Claude:** файл `conversations.json`, каталог с таким файлом или прямой путь к JSON-файлу.
-- **Grok:** файл `prod-grok-backend.json`, прямой путь к JSON-файлу или каталог, в котором этот файл ищется рекурсивно. Если найдено несколько файлов, выбирается первый путь в отсортированном порядке.
-
-Схемы экспортов не являются стабильными публичными API. При изменениях формата неподдерживаемые данные должны приводить к понятной ошибке; новые варианты следует закреплять синтетическими регрессионными фикстурами.
-
-### Ограничения и безопасность
-
-- Сканер ограничивает размер одного файла 10 MiB.
-- Парсеры экспортов используют отдельный лимит 100 MiB на файл и отклоняют JSON с глубиной вложенности более 1 000 контейнеров.
-- Файлы с байтом NUL в начальном блоке помечаются как `binary_skipped` и не сканируются как текст.
-- Некорректный UTF-8 отклоняется, а не проверяется частично. Ошибки файловой системы передаются как ошибки сканирования.
-- Сканер может пропускать секреты и выдавать ложные срабатывания. Он не анализирует изображения, вложения, зашифрованные файлы и сжатые архивы.
-- Чистый результат не доказывает, что файл не содержит персональных или конфиденциальных данных.
-- Имена файлов и пользовательские ключевые слова сами могут содержать чувствительную информацию.
-- Не добавляйте в Git реальные экспорты переписок, сгенерированные диалоги, базы данных, архивы, учётные данные или приватные ключи.
-- Каталог `sample/` предназначен только для синтетических тестовых данных.
-- `.gitignore` — вспомогательная мера, а не граница безопасности. Проверяйте staged-файлы и историю Git перед публикацией.
-- GitHub Actions запускает Gitleaks по полной истории checkout. Локальное сканирование не заменяет проверку истории.
-
-### Разработка
-
-Установить зависимости для разработки:
+Install development dependencies:
 
 ```bash
 python -m pip install -e ".[dev]"
 ```
 
-Запустить проверки:
+The package has no runtime third-party dependencies. Development tools are optional.
+
+## Quick Start
+
+Convert an export:
 
 ```bash
-python -m compileall -q src tests
-ruff check .
-python -m pytest -q
-python -m pip wheel --no-deps --wheel-dir dist .
+chat2ctx convert claude ./export/claude --output ./out/claude
+chat2ctx convert chatgpt ./export/chatgpt --output ./out/chatgpt
+chat2ctx convert grok ./export/grok --output ./out/grok
 ```
 
-Команда `make check` выполняет компиляцию, lint, тесты и сканирование исходников репозитория. Сборку wheel она не выполняет.
-
-CI проверяет Python 3.10, 3.12 и 3.13, а также сборку и запуск Docker-образа.
-
-### Конфигурация
-
-Переменные окружения, API-ключи и внешние сервисы не нужны. Пользовательские ключевые слова передаются через файл UTF-8 с одним термином на строку.
-
-### Лицензия
-
-MIT. См. [LICENSE](LICENSE).
-
----
-
-## English
-
-### Description
-
-**chat2ctx** is a local Python CLI that converts ChatGPT, Claude, and Grok conversation exports into individual Markdown files. It can also scan files and directories for common patterns associated with personal data and secrets.
-
-Data stays on the local machine: the tool does not upload exports to external services and has no runtime dependencies outside the Python standard library.
-
-The scanner is heuristic and regex-based. It is not a DLP product and cannot guarantee that a file is safe to publish. Always review findings and the files themselves.
-
-### Features
-
-- Convert ChatGPT, Claude, and Grok exports into one Markdown file per conversation.
-- Follow the selected ChatGPT conversation branch through `current_node`.
-- Normalize known user and assistant roles; ignore service messages.
-- Sort Grok responses by supported timestamps.
-- Scan file contents, file names, directory names, empty nested directories, and the selected root directory name.
-- Detect email addresses, phone numbers, Luhn-valid card numbers, selected crypto addresses, API tokens, Bearer tokens, JWTs, private-key headers, secret assignments, possible seed phrases, and custom keywords.
-- Fully redact detected values in terminal and JSON output; only the detected value length is retained.
-- Skip common cache directories and symbolic links; report binary files as uninspected.
-- Apply input-size and JSON-nesting limits so malformed or oversized inputs are not silently treated as successfully processed.
-
-### Stack
-
-- Python 3.10+
-- Python standard library at runtime
-- pytest and Ruff for development
-- GitHub Actions for CI
-- Docker
-
-### Requirements
-
-- Python 3.10 or newer.
-- pip for installation from source.
-- Docker is optional if you prefer running the tool in a container.
-- No API keys or environment variables are required.
-
-### Quick Start
-
-Clone the repository and install the package in editable mode:
-
-```bash
-git clone https://github.com/danarieel/chat2ctx.git
-cd chat2ctx
-python -m pip install -e .
-```
-
-Convert a Claude, ChatGPT, or Grok export:
-
-```bash
-chat2ctx convert claude ./export/claude -o ./out/claude
-chat2ctx convert chatgpt ./export/chatgpt -o ./out/chatgpt
-chat2ctx convert grok ./export/grok -o ./out/grok
-```
-
-Scan generated Markdown files:
+Scan the generated files:
 
 ```bash
 chat2ctx scan ./out --keywords ./sample/keywords.txt
 ```
 
-Scan the repository before publishing:
+Scan a project before sharing it:
 
 ```bash
-chat2ctx scan . --exclude tests --exclude sample --exclude .git
+chat2ctx scan ./project --exclude .git --exclude .venv --exclude node_modules
 ```
 
-### Commands
+Inspect available commands:
 
-#### Convert
+```bash
+chat2ctx --help
+chat2ctx convert --help
+chat2ctx scan --help
+chat2ctx --version
+```
+
+## CLI Reference
+
+### Convert
 
 ```text
 chat2ctx convert {chatgpt,claude,grok} INPUT --output OUTPUT
 ```
 
-- `INPUT` is an export JSON file or directory; the exact supported layout depends on the source.
-- `-o, --output` is the required output directory.
-- A separate Markdown file is created for each conversation.
-- Empty conversations are skipped.
-- Existing files are not overwritten. New output files use restrictive permissions on POSIX systems.
+- `INPUT` is a supported JSON export file or source directory.
+- `-o, --output` is required and names the output directory.
+- Each non-empty conversation becomes one Markdown file.
+- Existing files are never overwritten. Name collisions receive a numeric suffix.
+- Output directories are created with mode `0700` and files with mode `0600` on POSIX systems.
+- Conversion writes files to the requested directory. It does not read from stdin or write converted conversations to stdout.
 
-#### Scan
+### Scan
 
 ```text
 chat2ctx scan PATH [--keywords FILE] [--exclude NAME ...]
@@ -262,68 +101,172 @@ chat2ctx scan PATH [--keywords FILE] [--exclude NAME ...]
 | `--keywords FILE` | UTF-8 file containing one custom keyword per line |
 | `--exclude NAME` | Skip a file or directory with this exact name; repeatable |
 | `--substring` | Match keywords inside words; whole-word matching is the default |
-| `--summary` | Print counts per finding type only |
+| `--summary` | Print counts per finding type |
 | `--json` | Print findings as JSON |
 
-`--summary` and `--json` are mutually exclusive. `--exclude` matches an exact file or directory name at any depth. It is not a glob pattern or a relative-path filter.
+`--summary` and `--json` are mutually exclusive. `--exclude` matches an exact file or directory name at any depth; it is not a glob or relative-path filter. Blank keyword lines and lines beginning with `#` are ignored. Matching is case-insensitive.
 
-Keywords are case-insensitive. Blank lines and lines beginning with `#` are ignored.
+By default, findings are written to stdout and the total finding count is written to stderr. JSON and summary modes write their result to stdout.
 
 ### Exit Codes
 
 | Code | Meaning |
 |---|---|
-| `0` | No findings |
-| `1` | One or more findings detected |
-| `2` | Invalid input or an I/O/parse error (argparse standard behavior) |
+| `0` | Scan completed with no findings, or conversion completed successfully |
+| `1` | Scan completed and one or more findings were detected |
+| `2` | Invalid arguments, malformed input, or an I/O/parse error |
 
-### Supported Export Layouts
+## Supported Formats
 
-- **ChatGPT:** a JSON file with any filename, or a directory containing one or more `conversations*.json` files.
-- **Claude:** `conversations.json`, its containing directory, or a direct JSON file path.
-- **Grok:** `prod-grok-backend.json`, a direct JSON file path, or a directory searched recursively for that filename. If multiple matches exist, the first path in sorted order is selected.
+### ChatGPT
 
-Export schemas are not stable public APIs. Unsupported schema changes should fail clearly and be covered by synthetic regression fixtures.
+- Accepts a direct JSON file with any filename.
+- Accepts a directory containing one or more top-level files matching `conversations*.json`. Discovery is not recursive.
+- Expects a JSON array of conversation objects with a `mapping` object.
+- Follows only the branch referenced by `current_node`; sibling branches are not exported.
+- Reads text entries from `message.content.parts`.
+- Unsupported non-text parts and broken branch references produce an error instead of silently dropping content.
 
-### Limitations and Security
+### Claude
 
-- The scanner has a 10 MiB per-file limit.
-- Export parsers have a separate 100 MiB per-file limit and reject JSON nested deeper than 1,000 containers.
-- Files containing NUL bytes in the initial block are reported as `binary_skipped` and are not scanned as text.
-- Invalid UTF-8 is rejected rather than partially scanned. Filesystem errors are surfaced as scan errors.
-- The scanner can miss secrets and produce false positives. It does not inspect images, attachments, encrypted files, or compressed archives.
-- A clean scan does not prove that a file contains no personal or confidential information.
-- File names and custom keyword values may themselves contain sensitive information.
-- Do not commit real conversation exports, generated conversations, databases, archives, credentials, or private keys.
-- The `sample/` directory is reserved for synthetic test data only.
-- `.gitignore` is a convenience, not a security boundary. Review staged files and Git history before publishing.
-- GitHub Actions runs Gitleaks against the complete checked-out Git history. Local scans do not replace this history check.
+- Accepts a direct JSON file or a directory containing `conversations.json`.
+- Expects a JSON array with `chat_messages` arrays.
+- Reads message `text` and text content blocks.
+- Service roles are ignored. `thinking` blocks are intentionally excluded; unsupported content blocks produce an error.
 
-### Development
+### Grok
 
-Install development dependencies:
+- Accepts a direct JSON file or a directory searched recursively for `prod-grok-backend.json`.
+- Expects a JSON object with a `conversations` array. Each conversation record contains a `responses` array.
+- Sorts responses by supported numeric, ISO, and Mongo-style timestamps.
+- Unknown roles are ignored; malformed response records and non-text messages produce an error.
+- If multiple matching files are found, the first path in sorted order is selected.
+
+Unknown fields are ignored to allow forward-compatible additions. Required structures with invalid types are rejected. Empty conversations are skipped. Invalid or missing dates use the explicit `0000-00-00` sentinel. Duplicate messages are preserved. Export schemas are not stable public APIs; use synthetic fixtures to verify compatibility when providers change their formats.
+
+## Examples
+
+### Conversion
 
 ```bash
+chat2ctx convert claude ./export/claude -o ./out/claude
+```
+
+A successful run reports the number of files written and empty conversations skipped. Generated files contain a Markdown title, normalized date, and ordered user/assistant messages.
+
+### Redaction
+
+The following values are synthetic examples, not real credentials or personal data.
+
+Before scanning:
+
+```text
+Contact: alice@example.test
+Password: hunter2hunter2
+```
+
+Masked findings:
+
+```text
+[REDACTED; len=18]
+[REDACTED; len=14]
+```
+
+The scanner does not include surrounding source lines in snippets. A path-only finding uses line number `0` and a `path_` finding type. The original file is not modified; scanning only reports findings.
+
+## Security Model
+
+- All parsing, conversion, and scanning happen locally. No network calls are made by the application.
+- Export files are limited to 100 MiB each. JSON nesting deeper than 1,000 containers is rejected.
+- Scanned files are limited to 10 MiB each. Files containing a NUL byte in the first 4 KiB are classified as `binary_skipped`.
+- Custom keyword files are limited to 1 MiB and must be valid UTF-8.
+- Invalid UTF-8 scan input is rejected rather than partially scanned.
+- Directory traversal is deterministic, does not intentionally follow symbolic links, and fails on filesystem traversal/read errors.
+- Findings mask the complete detected match. The displayed replacement includes only the match length.
+- Markdown output is created exclusively, so an existing file is not overwritten.
+- GitHub Actions scans the complete Git history with Gitleaks.
+
+The scanner uses regular expressions, checksums, and heuristics. It does not validate whether detected tokens are active, and it cannot establish whether a detected value is genuinely sensitive.
+
+## Limitations
+
+- Detection is best-effort. False positives and false negatives are expected; a clean scan is not proof that data is safe to publish.
+- Pattern coverage is limited to the implemented formats and token families. Custom keywords can supplement, but not replace, review.
+- Recovery-phrase detection is heuristic and does not validate a wallet word list or checksum.
+- The scanner does not inspect images, audio, video, attachments, encrypted files, compressed archives, or binary formats.
+- Binary files are reported as uninspected, not clean.
+- ChatGPT sibling branches are not included. Non-text message payloads are not converted.
+- Claude internal thinking blocks are omitted. Other unsupported non-text content is rejected.
+- Grok projects, tasks, and media-post collections outside the supported conversation response structure are not converted.
+- Stdin/stdout streaming, incremental conversion, and parallel scanning are not supported.
+- File-system permissions and symlink checks reduce risk but do not eliminate every time-of-check/time-of-use race.
+- File names and custom keywords may themselves contain sensitive information. Review paths and configuration files before sharing reports.
+
+Do not commit real conversation exports, generated conversations, databases, archives, credentials, or private keys. The `sample/` directory contains synthetic fixtures only. `.gitignore` is a convenience, not a security boundary; review staged files and Git history before publishing.
+
+## Docker Usage
+
+Build the image locally:
+
+```bash
+docker build -t chat2ctx:0.1.0 .
+```
+
+The image runs as a non-root user (UID 10001) and has no runtime OS package dependencies.
+
+Convert an export using read-only input and a writable output mount:
+
+```bash
+mkdir -p ./out
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -v "$PWD/export/claude:/input:ro" \
+  -v "$PWD/out:/output" \
+  chat2ctx:0.1.0 convert claude /input --output /output
+```
+
+Scan a mounted directory:
+
+```bash
+docker run --rm \
+  -v "$PWD/export:/data:ro" \
+  chat2ctx:0.1.0 scan /data --json
+```
+
+The container filesystem can be read-only for scanning and CLI inspection. Conversion requires a writable output mount. When using the image's default UID, ensure the mounted output directory is writable by UID 10001; alternatively, run with your host UID as shown above.
+
+## Development
+
+Create an isolated environment and install development tools:
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
 python -m pip install -e ".[dev]"
 ```
 
-Run checks:
+Run the standard checks:
+
+```bash
+make check
+```
+
+Individual commands:
 
 ```bash
 python -m compileall -q src tests
 ruff check .
 python -m pytest -q
-python -m pip wheel --no-deps --wheel-dir dist .
+pip-audit --skip-editable
+chat2ctx scan . --exclude tests --exclude sample --exclude .git
 ```
 
-`make check` runs compilation, lint, tests, and the repository source scan. It does not build the wheel.
+## Testing
 
-CI tests Python 3.10, 3.12, and 3.13, and builds and runs the Docker image.
+The test suite uses synthetic data only. It covers supported export layouts, malformed and oversized JSON, nesting limits, Unicode content and paths, duplicate messages, unsupported content, output collisions, symlink handling, permissions, scanner detection and masking, invalid encodings, directory traversal errors, CLI exit codes, and stdout/stderr behavior.
 
-### Configuration
+CI tests Python 3.10, 3.11, 3.12, and 3.13. It runs compilation, Ruff, pytest, dependency consistency and vulnerability audits, builds a wheel, installs and invokes the wheel outside the source tree, and scans tracked source files. A separate Docker job verifies the entrypoint on a read-only filesystem, non-root execution, and conversion through an explicit writable mount.
 
-No environment variables, API keys, or external services are required. Custom keywords are supplied through a UTF-8 text file with one term per line.
-
-### License
+## License
 
 MIT. See [LICENSE](LICENSE).
