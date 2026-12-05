@@ -332,8 +332,10 @@ def scan_path_report(
                         finding.line = line_number
                         finding.path = safe_path
                         report.findings.append(finding)
-        except (OSError, UnicodeDecodeError):
-            report.unscanned_files.append(safe_path)
+        except UnicodeDecodeError:
+            report.unscanned_files.append(f"{safe_path} (not valid UTF-8)")
+        except OSError:
+            report.unscanned_files.append(f"{safe_path} (I/O error)")
 
     return report
 
