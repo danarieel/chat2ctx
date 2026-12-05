@@ -161,14 +161,13 @@ The following values are synthetic examples, not real credentials or personal da
 Before scanning:
 
 ```text
-Contact: alice@example.test
+Contact: alice [at] example [dot] test
 Password: hunter2hunter2
 ```
 
 Masked findings:
 
 ```text
-[REDACTED; len=18]
 [REDACTED; len=14]
 ```
 
