@@ -145,8 +145,14 @@ def _redact_path(path: str, keywords: Iterable[str] = ()) -> str:
     )
     for _, pattern in PATTERNS:
         path = pattern.sub(lambda match: mask(match.group()), path)
-    if any(finding.kind == "possible_seed_phrase" for finding in scan_text(path)):
-        path = mask(path)
+    components = re.split(r"([/\\\\])", path)
+    for index, component in enumerate(components):
+        if component and any(
+            finding.kind == "possible_seed_phrase"
+            for finding in scan_text(Path(component).stem)
+        ):
+            components[index] = mask(component)
+    path = "".join(components)
     for keyword in keywords:
         if not keyword:
             continue
@@ -270,7 +276,16 @@ def scan_path(
         for entry in _iter_scan_entries(root, exclude):
             display_path = entry.name if root.is_file() else str(entry.relative_to(root))
             safe_path = _redact_path(display_path, normalized_keywords)
-            for finding in scan_text(entry.name, normalized_keywords, substring):
+            name_findings = scan_text(entry.name, normalized_keywords, substring)
+            if Path(entry.name).suffix:
+                name_findings.extend(
+                    finding
+                    for finding in scan_text(
+                        Path(entry.name).stem, normalized_keywords, substring
+                    )
+                    if finding.kind == "possible_seed_phrase"
+                )
+            for finding in name_findings:
                 finding.kind = f"path_{finding.kind}"
                 finding.line = 0
                 finding.path = safe_path
