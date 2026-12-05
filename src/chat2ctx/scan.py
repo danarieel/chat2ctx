@@ -229,6 +229,7 @@ def _iter_scan_entries(path: Path, exclude=()):
 
     yield from walk(path)
 
+
 def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Finding]:
     """Scan a file or directory; displayed paths are relative and PII-redacted."""
     root = Path(path)
