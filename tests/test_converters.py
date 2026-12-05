@@ -289,3 +289,81 @@ def test_write_markdown_rejects_symlink_ancestor_directory(tmp_path):
         write_markdown([chat], link / "nested")
     assert list(target.iterdir()) == []
 
+
+
+
+@pytest.mark.parametrize("contents", ["", "{", "{invalid json}"])
+def test_claude_rejects_empty_and_malformed_json(tmp_path, contents):
+    source = tmp_path / "conversations.json"
+    source.write_text(contents, encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        list(parse_claude(source))
+
+
+def test_chatgpt_preserves_duplicate_messages_and_unicode_path(tmp_path):
+    source = tmp_path / "переписки-日本語.json"
+    source.write_text(
+        json.dumps([{
+            "id": "duplicate-chat",
+            "title": "Привет 🌍",
+            "current_node": "n2",
+            "mapping": {
+                "n0": {"parent": None, "message": None},
+                "n1": {
+                    "parent": "n0",
+                    "message": {
+                        "author": {"role": "user"},
+                        "content": {"parts": ["same message"]},
+                    },
+                },
+                "n2": {
+                    "parent": "n1",
+                    "message": {
+                        "author": {"role": "assistant"},
+                        "content": {"parts": ["same message"]},
+                    },
+                },
+            },
+        }]),
+        encoding="utf-8",
+    )
+
+    chat = next(parse_chatgpt(source))
+    assert chat.title == "Привет 🌍"
+    assert chat.messages == [
+        ("user", "same message"),
+        ("assistant", "same message"),
+    ]
+
+
+def test_cli_help_version_and_stderr_separation(tmp_path, capsys):
+    with pytest.raises(SystemExit) as help_result:
+        main(["--help"])
+    assert help_result.value.code == 0
+    assert "convert" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as version_result:
+        main(["--version"])
+    assert version_result.value.code == 0
+    assert "chat2ctx" in capsys.readouterr().out
+
+    source = tmp_path / "dirty.txt"
+    source.write_text("alice@example.org", encoding="utf-8")
+    assert main(["scan", str(source)]) == 1
+    captured = capsys.readouterr()
+    assert "email" in captured.out
+    assert "findings: 1" in captured.err
+
+
+def test_cli_convert_reports_malformed_input_as_usage_error(tmp_path, capsys):
+    source = tmp_path / "conversations.json"
+    source.write_text("{", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as result:
+        main(["convert", "claude", str(source), "-o", str(tmp_path / "out")])
+
+    assert result.value.code == 2
+    captured = capsys.readouterr()
+    assert "usage:" in captured.err
+    assert "Traceback" not in captured.err
