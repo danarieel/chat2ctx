@@ -257,7 +257,7 @@ Individual commands:
 python -m compileall -q src tests
 ruff check .
 python -m pytest -q
-pip-audit --skip-editable
+pip-audit .
 chat2ctx scan . --exclude tests --exclude sample --exclude .git
 ```
 
