@@ -384,10 +384,10 @@ def test_load_keywords_rejects_invalid_utf8(tmp_path):
         load_keywords(source)
 
 
-def test_scan_path_masks_possible_seed_phrase_in_filename(tmp_path):
+def test_scan_path_masks_possible_seed_phrase_in_directory_name(tmp_path):
     phrase = "abandon ability able about above absent absorb abstract absurd accident account accuse"
-    source = tmp_path / f"{phrase}.txt"
-    source.write_text("ordinary content", encoding="utf-8")
+    source = tmp_path / phrase
+    source.mkdir()
 
     findings = scan_path(source)
 
