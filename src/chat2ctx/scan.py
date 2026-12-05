@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +12,7 @@ SKIP_DIRS = {
     ".ruff_cache", ".pytest_cache", ".mypy_cache",
 }
 MAX_BYTES = 10 * 1024 * 1024
+MAX_KEYWORD_BYTES = 1024 * 1024
 
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
@@ -103,9 +105,18 @@ def load_keywords(path: Path | None) -> list[str]:
     """Load case-insensitive custom terms, ignoring comments and duplicates."""
     if path is None:
         return []
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_KEYWORD_BYTES + 1)
+    if len(raw) > MAX_KEYWORD_BYTES:
+        raise ValueError(f"keyword file exceeds the {MAX_KEYWORD_BYTES}-byte limit")
+    try:
+        contents = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("keyword file is not valid UTF-8") from None
+
     words: list[str] = []
     seen: set[str] = set()
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in contents.splitlines():
         word = raw_line.strip().casefold()
         if word and not word.startswith("#") and word not in seen:
             words.append(word)
@@ -189,7 +200,7 @@ def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
 
 
 def _iter_scan_entries(path: Path, exclude=()):
-    """Yield each eligible directory and regular file once, without following symlinks."""
+    """Yield eligible entries in deterministic order without following symlinks."""
     skip = SKIP_DIRS | {str(name) for name in exclude}
     if path.name in skip or path.name.endswith(".egg-info"):
         return
@@ -199,17 +210,22 @@ def _iter_scan_entries(path: Path, exclude=()):
     if not path.is_dir() or path.is_symlink():
         return
 
-    for candidate in sorted(path.rglob("*")):
-        if candidate.is_symlink():
-            continue
-        parts = candidate.relative_to(path).parts
-        if (
-            not (set(parts) & skip)
-            and not any(part.endswith(".egg-info") for part in parts)
-            and (candidate.is_dir() or candidate.is_file())
-        ):
-            yield candidate
+    def walk(directory: Path):
+        with os.scandir(directory) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+        for entry in entries:
+            if entry.name in skip or entry.name.endswith(".egg-info"):
+                continue
+            if entry.is_symlink():
+                continue
+            candidate = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                yield candidate
+                yield from walk(candidate)
+            elif entry.is_file(follow_symlinks=False):
+                yield candidate
 
+    yield from walk(path)
 
 def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Finding]:
     """Scan a file or directory; displayed paths are relative and PII-redacted."""
