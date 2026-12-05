@@ -124,10 +124,20 @@ def _text_parts(parts: Any) -> str:
     return "\n".join(parts).strip()
 
 
-def parse_chatgpt(src) -> Iterator[Chat]:
+def parse_chatgpt(src: str | Path) -> Iterator[Chat]:
     """Parse ChatGPT exports, following only each conversation's current branch."""
     source = Path(src)
-    files = sorted(source.glob("conversations*.json")) if source.is_dir() else [source]
+    if source.is_dir():
+        with os.scandir(source) as iterator:
+            files = sorted(
+                Path(entry.path)
+                for entry in iterator
+                if entry.name.startswith("conversations")
+                and entry.name.endswith(".json")
+                and entry.is_file(follow_symlinks=False)
+            )
+    else:
+        files = [source]
     if not files:
         raise FileNotFoundError(f"no conversations*.json in {source}")
 
@@ -189,7 +199,7 @@ def parse_chatgpt(src) -> Iterator[Chat]:
             )
 
 
-def parse_claude(src) -> Iterator[Chat]:
+def parse_claude(src: str | Path) -> Iterator[Chat]:
     """Parse Claude's conversations.json export."""
     path = Path(src)
     if path.is_dir():
@@ -242,11 +252,25 @@ def parse_claude(src) -> Iterator[Chat]:
         )
 
 
-def parse_grok(src) -> Iterator[Chat]:
+def parse_grok(src: str | Path) -> Iterator[Chat]:
     """Parse Grok's prod-grok-backend.json export."""
     path = Path(src)
     if path.is_dir():
-        found = sorted(path.rglob("prod-grok-backend.json"))
+        found: list[Path] = []
+
+        def walk(directory: Path) -> None:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda entry: entry.name)
+            for entry in entries:
+                if entry.is_symlink():
+                    continue
+                candidate = Path(entry.path)
+                if entry.is_file(follow_symlinks=False) and entry.name == "prod-grok-backend.json":
+                    found.append(candidate)
+                elif entry.is_dir(follow_symlinks=False):
+                    walk(candidate)
+
+        walk(path)
         if not found:
             raise FileNotFoundError(f"prod-grok-backend.json not found under {path}")
         path = found[0]
@@ -317,7 +341,7 @@ def _valid_date(value: str) -> str:
         return "0000-00-00"
 
 
-def write_markdown(chats: Iterable[Chat], outdir) -> tuple[int, int]:
+def write_markdown(chats: Iterable[Chat], outdir: str | Path) -> tuple[int, int]:
     """Write one Markdown file per non-empty chat without intra-run collisions."""
     output_dir = Path(os.path.abspath(outdir))
     for component in (output_dir, *output_dir.parents):
