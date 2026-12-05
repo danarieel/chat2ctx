@@ -116,15 +116,28 @@ def _ts_key(value: Any) -> tuple[int, Any]:
 
 
 def _text_parts(parts: Any) -> str:
+    """Join text-only message parts and reject unsupported payloads explicitly."""
     if not isinstance(parts, list):
-        return ""
-    return "\n".join(part for part in parts if isinstance(part, str)).strip()
+        raise ValueError("ChatGPT message content must contain a parts array")
+    if any(not isinstance(part, str) for part in parts):
+        raise ValueError("ChatGPT message contains unsupported non-text content")
+    return "\n".join(parts).strip()
 
 
-def parse_chatgpt(src) -> Iterator[Chat]:
+def parse_chatgpt(src: str | Path) -> Iterator[Chat]:
     """Parse ChatGPT exports, following only each conversation's current branch."""
     source = Path(src)
-    files = sorted(source.glob("conversations*.json")) if source.is_dir() else [source]
+    if source.is_dir():
+        with os.scandir(source) as iterator:
+            files = sorted(
+                Path(entry.path)
+                for entry in iterator
+                if entry.name.startswith("conversations")
+                and entry.name.endswith(".json")
+                and entry.is_file(follow_symlinks=False)
+            )
+    else:
+        files = [source]
     if not files:
         raise FileNotFoundError(f"no conversations*.json in {source}")
 
@@ -133,35 +146,51 @@ def parse_chatgpt(src) -> Iterator[Chat]:
         if not isinstance(payload, list):
             raise ValueError(f"expected a JSON array in {file_path}")
 
-        for conversation in payload:
+        for conversation_index, conversation in enumerate(payload):
             if not isinstance(conversation, dict):
-                continue
+                raise ValueError(
+                    f"conversation {conversation_index} must be an object in {file_path}"
+                )
             nodes = conversation.get("mapping")
             if not isinstance(nodes, dict):
-                continue
+                raise ValueError(f"conversation mapping must be an object in {file_path}")
 
             chain: list[dict[str, Any]] = []
             seen: set[str] = set()
             node_id = conversation.get("current_node")
-            while isinstance(node_id, str) and node_id in nodes and node_id not in seen:
+            if node_id is not None and not isinstance(node_id, str):
+                raise ValueError(f"current_node must be a string in {file_path}")
+            while node_id is not None:
+                if node_id in seen:
+                    raise ValueError(f"cycle in ChatGPT conversation mapping: {file_path}")
+                if node_id not in nodes:
+                    raise ValueError(f"current_node references a missing mapping node: {file_path}")
                 seen.add(node_id)
                 node = nodes[node_id]
                 if not isinstance(node, dict):
-                    break
+                    raise ValueError(f"mapping node must be an object in {file_path}")
                 chain.append(node)
-                node_id = node.get("parent")
+                parent = node.get("parent")
+                if parent is not None and not isinstance(parent, str):
+                    raise ValueError(f"mapping parent must be a string in {file_path}")
+                node_id = parent
 
             messages: list[tuple[str, str]] = []
             for node in reversed(chain):
                 message = node.get("message")
-                if not isinstance(message, dict):
+                if message is None:
                     continue
+                if not isinstance(message, dict):
+                    raise ValueError(f"message must be an object in {file_path}")
                 author = message.get("author")
                 role = _role(author.get("role") if isinstance(author, dict) else None)
+                if role is None:
+                    continue
                 content = message.get("content")
-                parts = content.get("parts") if isinstance(content, dict) else None
-                text = _text_parts(parts)
-                if role and text:
+                if not isinstance(content, dict):
+                    raise ValueError(f"message content must be an object in {file_path}")
+                text = _text_parts(content.get("parts"))
+                if text:
                     messages.append((role, text))
 
             yield Chat(
@@ -172,7 +201,7 @@ def parse_chatgpt(src) -> Iterator[Chat]:
             )
 
 
-def parse_claude(src) -> Iterator[Chat]:
+def parse_claude(src: str | Path) -> Iterator[Chat]:
     """Parse Claude's conversations.json export."""
     path = Path(src)
     if path.is_dir():
@@ -183,29 +212,38 @@ def parse_claude(src) -> Iterator[Chat]:
 
     for conversation in payload:
         if not isinstance(conversation, dict):
-            continue
+            raise ValueError(f"Claude conversation must be an object in {path}")
         messages: list[tuple[str, str]] = []
-        raw_messages = conversation.get("chat_messages")
+        raw_messages = conversation.get("chat_messages", [])
         if not isinstance(raw_messages, list):
-            raw_messages = []
+            raise ValueError(f"Claude chat_messages must be an array in {path}")
 
         for message in raw_messages:
             if not isinstance(message, dict):
-                continue
+                raise ValueError(f"Claude message must be an object in {path}")
             role = _role(message.get("sender"))
+            if role is None:
+                continue
             raw_text = message.get("text")
+            if raw_text is not None and not isinstance(raw_text, str):
+                raise ValueError(f"Claude message text must be a string in {path}")
+            blocks = message.get("content", [])
+            if not isinstance(blocks, list):
+                raise ValueError(f"Claude message content must be an array in {path}")
+            text_blocks: list[str] = []
+            for block in blocks:
+                if not isinstance(block, dict):
+                    raise ValueError(f"Claude content block must be an object in {path}")
+                block_type = block.get("type")
+                if block_type == "thinking":
+                    continue
+                if block_type != "text" or not isinstance(block.get("text"), str):
+                    raise ValueError(f"Claude message contains unsupported content in {path}")
+                text_blocks.append(block["text"])
             text = raw_text.strip() if isinstance(raw_text, str) else ""
             if not text:
-                blocks = message.get("content")
-                if isinstance(blocks, list):
-                    text = "\n".join(
-                        block.get("text", "")
-                        for block in blocks
-                        if isinstance(block, dict)
-                        and block.get("type") == "text"
-                        and isinstance(block.get("text"), str)
-                    ).strip()
-            if role and text:
+                text = "\n".join(text_blocks).strip()
+            if text:
                 messages.append((role, text))
 
         yield Chat(
@@ -216,11 +254,25 @@ def parse_claude(src) -> Iterator[Chat]:
         )
 
 
-def parse_grok(src) -> Iterator[Chat]:
+def parse_grok(src: str | Path) -> Iterator[Chat]:
     """Parse Grok's prod-grok-backend.json export."""
     path = Path(src)
     if path.is_dir():
-        found = sorted(path.rglob("prod-grok-backend.json"))
+        found: list[Path] = []
+
+        def walk(directory: Path) -> None:
+            with os.scandir(directory) as iterator:
+                entries = sorted(iterator, key=lambda entry: entry.name)
+            for entry in entries:
+                if entry.is_symlink():
+                    continue
+                candidate = Path(entry.path)
+                if entry.is_file(follow_symlinks=False) and entry.name == "prod-grok-backend.json":
+                    found.append(candidate)
+                elif entry.is_dir(follow_symlinks=False):
+                    walk(candidate)
+
+        walk(path)
         if not found:
             raise FileNotFoundError(f"prod-grok-backend.json not found under {path}")
         path = found[0]
@@ -234,26 +286,30 @@ def parse_grok(src) -> Iterator[Chat]:
 
     for item in conversations:
         if not isinstance(item, dict):
-            continue
-        conversation = item.get("conversation")
+            raise ValueError(f"Grok conversation record must be an object in {path}")
+        conversation = item.get("conversation", {})
         if not isinstance(conversation, dict):
-            conversation = {}
+            raise ValueError(f"Grok conversation metadata must be an object in {path}")
 
-        responses = item.get("responses")
+        responses = item.get("responses", [])
         if not isinstance(responses, list):
-            responses = []
-        valid_responses = [
-            response["response"]
-            for response in responses
-            if isinstance(response, dict) and isinstance(response.get("response"), dict)
-        ]
+            raise ValueError(f"Grok responses must be an array in {path}")
+        valid_responses: list[dict[str, Any]] = []
+        for response in responses:
+            if not isinstance(response, dict) or not isinstance(response.get("response"), dict):
+                raise ValueError(f"Grok response record must contain a response object in {path}")
+            valid_responses.append(response["response"])
         valid_responses.sort(key=lambda response: _ts_key(response.get("create_time")))
 
         messages: list[tuple[str, str]] = []
         for response in valid_responses:
             role = _role(response.get("sender"))
+            if role is None:
+                continue
             text = response.get("message")
-            if role and isinstance(text, str) and text.strip():
+            if not isinstance(text, str):
+                raise ValueError(f"Grok response message must be a string in {path}")
+            if text.strip():
                 messages.append((role, text.strip()))
 
         yield Chat(
@@ -287,7 +343,7 @@ def _valid_date(value: str) -> str:
         return "0000-00-00"
 
 
-def write_markdown(chats: Iterable[Chat], outdir) -> tuple[int, int]:
+def write_markdown(chats: Iterable[Chat], outdir: str | Path) -> tuple[int, int]:
     """Write one Markdown file per non-empty chat without intra-run collisions."""
     output_dir = Path(os.path.abspath(outdir))
     for component in (output_dir, *output_dir.parents):

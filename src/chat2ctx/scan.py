@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +13,7 @@ SKIP_DIRS = {
     ".ruff_cache", ".pytest_cache", ".mypy_cache",
 }
 MAX_BYTES = 10 * 1024 * 1024
+MAX_KEYWORD_BYTES = 1024 * 1024
 
 CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
@@ -103,9 +106,18 @@ def load_keywords(path: Path | None) -> list[str]:
     """Load case-insensitive custom terms, ignoring comments and duplicates."""
     if path is None:
         return []
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_KEYWORD_BYTES + 1)
+    if len(raw) > MAX_KEYWORD_BYTES:
+        raise ValueError(f"keyword file exceeds the {MAX_KEYWORD_BYTES}-byte limit")
+    try:
+        contents = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("keyword file is not valid UTF-8") from None
+
     words: list[str] = []
     seen: set[str] = set()
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+    for raw_line in contents.splitlines():
         word = raw_line.strip().casefold()
         if word and not word.startswith("#") and word not in seen:
             words.append(word)
@@ -123,7 +135,7 @@ def _free(taken: list[tuple[int, int]], span: tuple[int, int]) -> bool:
     return all(span[1] <= start or span[0] >= end for start, end in taken)
 
 
-def _redact_path(path: str, keywords=()) -> str:
+def _redact_path(path: str, keywords: Iterable[str] = ()) -> str:
     """Mask common PII, card numbers, and configured keywords in displayed paths."""
     path = CARD.sub(
         lambda match: mask(match.group())
@@ -133,6 +145,14 @@ def _redact_path(path: str, keywords=()) -> str:
     )
     for _, pattern in PATTERNS:
         path = pattern.sub(lambda match: mask(match.group()), path)
+    components = re.split(r"([/\\\\])", path)
+    for index, component in enumerate(components):
+        if component and any(
+            finding.kind == "possible_seed_phrase"
+            for finding in scan_text(Path(component).stem)
+        ):
+            components[index] = mask(component)
+    path = "".join(components)
     for keyword in keywords:
         if not keyword:
             continue
@@ -150,7 +170,9 @@ def _redact_path(path: str, keywords=()) -> str:
     )
 
 
-def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
+def scan_text(
+    text: str, keywords: Iterable[str] = (), substring: bool = False
+) -> list[Finding]:
     """Scan text line by line and return findings with masked snippets."""
     findings: list[Finding] = []
     normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
@@ -188,8 +210,8 @@ def scan_text(text: str, keywords=(), substring: bool = False) -> list[Finding]:
     return findings
 
 
-def _iter_scan_entries(path: Path, exclude=()):
-    """Yield each eligible directory and regular file once, without following symlinks."""
+def _iter_scan_entries(path: Path, exclude: Iterable[str] = ()) -> Iterator[Path]:
+    """Yield eligible entries in deterministic order without following symlinks."""
     skip = SKIP_DIRS | {str(name) for name in exclude}
     if path.name in skip or path.name.endswith(".egg-info"):
         return
@@ -199,27 +221,41 @@ def _iter_scan_entries(path: Path, exclude=()):
     if not path.is_dir() or path.is_symlink():
         return
 
-    for candidate in sorted(path.rglob("*")):
-        if candidate.is_symlink():
-            continue
-        parts = candidate.relative_to(path).parts
-        if (
-            not (set(parts) & skip)
-            and not any(part.endswith(".egg-info") for part in parts)
-            and (candidate.is_dir() or candidate.is_file())
-        ):
-            yield candidate
+    def walk(directory: Path):
+        with os.scandir(directory) as iterator:
+            entries = sorted(iterator, key=lambda entry: entry.name)
+        for entry in entries:
+            if entry.name in skip or entry.name.endswith(".egg-info"):
+                continue
+            if entry.is_symlink():
+                continue
+            candidate = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                yield candidate
+                yield from walk(candidate)
+            elif entry.is_file(follow_symlinks=False):
+                yield candidate
+
+    yield from walk(path)
 
 
-def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Finding]:
+def scan_path(
+    path: str | Path,
+    keywords: Iterable[str] = (),
+    exclude: Iterable[str] = (),
+    substring: bool = False,
+) -> list[Finding]:
     """Scan a file or directory; displayed paths are relative and PII-redacted."""
     root = Path(path)
     normalized_keywords = [str(word).casefold() for word in keywords if str(word).strip()]
     safe_root = _redact_path(str(root), normalized_keywords)
+    absolute_root = Path(os.path.abspath(root))
+    for component in (absolute_root, *absolute_root.parents):
+        if component.is_symlink():
+            safe_component = _redact_path(str(component), normalized_keywords)
+            raise ValueError(f"refusing to scan through a symbolic link: {safe_component}")
     if not root.exists():
         raise FileNotFoundError(f"scan target does not exist: {safe_root}")
-    if root.is_symlink():
-        raise ValueError(f"refusing to scan a symbolic link: {safe_root}")
     if not root.is_file() and not root.is_dir():
         raise ValueError(f"not a regular file or directory: {safe_root}")
     results: list[Finding] = []
@@ -236,32 +272,44 @@ def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Fi
             finding.path = root_path
             results.append(finding)
 
-    for entry in _iter_scan_entries(root, exclude):
-        display_path = entry.name if root.is_file() else str(entry.relative_to(root))
-        safe_path = _redact_path(display_path, normalized_keywords)
-        for finding in scan_text(entry.name, normalized_keywords, substring):
-            finding.kind = f"path_{finding.kind}"
-            finding.line = 0
-            finding.path = safe_path
-            results.append(finding)
+    try:
+        for entry in _iter_scan_entries(root, exclude):
+            display_path = entry.name if root.is_file() else str(entry.relative_to(root))
+            safe_path = _redact_path(display_path, normalized_keywords)
+            name_findings = scan_text(entry.name, normalized_keywords, substring)
+            if Path(entry.name).suffix:
+                name_findings.extend(
+                    finding
+                    for finding in scan_text(
+                        Path(entry.name).stem, normalized_keywords, substring
+                    )
+                    if finding.kind == "possible_seed_phrase"
+                )
+            for finding in name_findings:
+                finding.kind = f"path_{finding.kind}"
+                finding.line = 0
+                finding.path = safe_path
+                results.append(finding)
 
-        if not entry.is_file():
-            continue
-        with entry.open("rb") as stream:
-            data = stream.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
-            raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
-        if b"\0" in data[:4096]:
-            results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
-            continue
-        try:
-            decoded = data.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise ValueError(
-                f"file is not valid UTF-8; refusing to scan: {safe_path}"
-            ) from error
-        for finding in scan_text(decoded, normalized_keywords, substring):
-            finding.path = safe_path
-            results.append(finding)
-
+            if not entry.is_file():
+                continue
+            with entry.open("rb") as stream:
+                data = stream.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
+            if b"\x00" in data[:4096]:
+                results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
+                continue
+            try:
+                decoded = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError(
+                    f"file is not valid UTF-8; refusing to scan: {safe_path}"
+                ) from None
+            for finding in scan_text(decoded, normalized_keywords, substring):
+                finding.path = safe_path
+                results.append(finding)
+    except OSError as error:
+        safe_error_path = _redact_path(str(error.filename or root), normalized_keywords)
+        raise ValueError(f"unable to scan path: {safe_error_path}") from None
     return results

@@ -8,8 +8,8 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-RUN pip install --no-cache-dir . \
-    && useradd --create-home --uid 10001 appuser
+RUN python -m pip install --no-cache-dir --no-compile . \
+    && useradd --no-log-init --create-home --uid 10001 --shell /usr/sbin/nologin appuser
 
 USER appuser
 
