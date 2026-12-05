@@ -315,7 +315,7 @@ def scan_path_report(
             finding.path = safe_path
             report.findings.append(finding)
 
-        if not entry.is_file():
+        if entry.is_dir():
             continue
         try:
             with entry.open("rb") as stream:
