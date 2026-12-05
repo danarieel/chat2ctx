@@ -146,8 +146,9 @@ def test_scan_path_missing_file_fails_closed(tmp_path):
 
 def test_scan_path_streams_files_larger_than_previous_limit(tmp_path):
     source = tmp_path / "large.txt"
+    padding = "🙂" * (3 * 1024 * 1024)
     with source.open("w", encoding="utf-8") as stream:
-        stream.write("x" * (10 * 1024 * 1024 + 1))
+        stream.write(padding)
         stream.write("\nalice@example.org\n")
 
     findings = scan_path(source)
