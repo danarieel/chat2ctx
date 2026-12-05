@@ -378,7 +378,7 @@ def test_load_keywords_rejects_oversized_file(tmp_path, monkeypatch):
 
 def test_load_keywords_rejects_invalid_utf8(tmp_path):
     source = tmp_path / "keywords.txt"
-    source.write_bytes(b"private\\xff")
+    source.write_bytes(b"private\xff")
 
     with pytest.raises(ValueError, match="not valid UTF-8"):
         load_keywords(source)
