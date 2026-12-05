@@ -424,3 +424,17 @@ def test_scan_path_rejects_symlink_ancestor(tmp_path):
 
     with pytest.raises(ValueError, match="symbolic link"):
         scan_path(link / "clean.txt")
+
+
+def test_scan_path_masks_recovery_phrase_in_filename_component(tmp_path):
+    phrase = "abandon ability able about above absent absorb abstract absurd accident account accuse"
+    nested = tmp_path / "exports"
+    nested.mkdir()
+    source = nested / f"{phrase}.txt"
+    source.write_text("ordinary content", encoding="utf-8")
+
+    findings = scan_path(nested)
+
+    assert len(findings) == 1
+    assert findings[0].kind == "path_possible_seed_phrase"
+    assert phrase not in findings[0].path
