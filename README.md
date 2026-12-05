@@ -1,87 +1,107 @@
 # chat2ctx
 
-[English](#english) | [Русский](#русский)
+Convert ChatGPT, Claude, and Grok conversation exports to Markdown. Scan source files and generated output for common sensitive-data patterns before sharing them.
 
----
+## Description
 
-## Русский
+**chat2ctx** is a local Python CLI. It has no runtime dependencies outside the Python standard library and does not upload data to external services.
 
-Пет-проект: локальный CLI, который конвертирует выгрузки данных ChatGPT, Claude и Grok в Markdown и проверяет их на чувствительные данные перед тем, как ими делиться.
+The scanner is heuristic, not a DLP product or a guarantee that a file is safe to publish. Always review findings and the files themselves.
 
-Личный инструмент: сделан с помощью нейросети (Claude), проверен тестами на синтетических данных.
+## Stack
 
-**Что делает:**
-- `convert`: одна выгрузка превращается в папку md-файлов, по одному на чат (`YYYY-MM-DD_название_id.md`, реплики `**user:**` / `**assistant:**`).
-- `scan`: ищет email, телефоны, номера карт, крипто-адреса, API-ключи, возможные сид-фразы и ваши ключевые слова. Выводит только замаскированные находки, возвращает код 1, если что-то найдено.
+- Python 3.10+
+- Standard library at runtime
+- pytest and Ruff for development
+- GitHub Actions for CI
+- Docker
 
-**Стек:** Python 3.10+ (только стандартная библиотека), pytest, ruff, GitHub Actions, Docker.
+## Features
 
-**Запуск:**
-```bash
-pip install -e .
-chat2ctx convert claude sample/claude -o out/claude
-chat2ctx scan out/ --keywords sample/keywords.txt
-```
-Источники: `chatgpt` (папка с `conversations-*.json`), `claude` (`conversations.json`), `grok` (`prod-grok-backend.json` или папка выгрузки). Проверка перед пушем: `chat2ctx scan . --exclude tests --exclude sample`.
+- Convert ChatGPT, Claude, and Grok exports into one Markdown file per conversation; create new output directories with restrictive permissions and generated files as owner-only on POSIX.
+- Follow the selected ChatGPT conversation branch (current_node).
+- Normalize known user and assistant roles; ignore service messages.
+- Sort Grok responses by supported timestamps.
+- Scan text for email addresses, phone numbers, Luhn-valid card numbers, selected crypto addresses, common API tokens, bearer tokens, JWTs, private-key headers, secret assignments, possible seed phrases, and custom keywords.
+- Fully redact detected values in terminal and JSON output; only the detected value length is retained.
+- Scan the selected root directory name, nested directory names (including empty directories), file names, and file contents; each directory or file name is checked once. Path-only findings use line 0 and a `path_` finding type.
+- Skip common cache directories and symbolic links; report binary files as uninspected.
+- Reject missing targets, invalid UTF-8 text, and files over the scan limit. Filesystem read errors reported by the operating system are surfaced as scan errors.
 
-Ключевые слова ищутся как целые слова (`--substring` включает поиск внутри слов). `--summary` печатает только счётчики по типам находок.
+## Quick Start
 
-Пример вывода `scan`:
-```
-out/claude/2026-01-02_chat_bbbbbbbb.md:12  email  bo...rg (len 15)
-out/claude/2026-01-02_chat_bbbbbbbb.md:30  card_number  41...11 (len 19)
-findings: 2
-```
+Install the package:
 
-**Что ломалось и как починено:**
-1. ChatGPT хранит чат деревом, перегенерированные ответы попадали в вывод. Теперь идём от `current_node` к корню и берём одну ветку.
-2. У Claude поле `text` бывает пустым. Добавлен запасной вариант из текстовых блоков `content`, служебные блоки игнорируются.
-3. У Grok порядок сообщений в файле не по времени. Добавлена сортировка по временной метке.
-4. Самопроверка находила фейковые данные в тестах. Добавлен флаг `--exclude`.
-5. Правило `conversations*.json` в `.gitignore` прятало тестовые данные. Добавлено исключение для `sample/`.
+~~~bash
+python -m pip install -e .
+~~~
 
-**Ограничения:** форматы выгрузок не документированы и могут измениться; вложения и картинки игнорируются; `scan` работает на регулярках и эвристике, даёт ложные срабатывания и пропускает часть данных, результат нужно просматривать глазами. Не реализовано: `distill` (факты через локальную модель) и `build` (сборка контекстного файла).
+Convert an export:
 
-**Лицензия:** MIT
+~~~bash
+chat2ctx convert claude ./export/claude -o ./out/claude
+chat2ctx convert chatgpt ./export/chatgpt -o ./out/chatgpt
+chat2ctx convert grok ./export/grok -o ./out/grok
+~~~
 
----
+Scan generated Markdown:
 
-## English
+~~~bash
+chat2ctx scan ./out --keywords ./sample/keywords.txt
+~~~
 
-Pet project: a local CLI that converts ChatGPT, Claude and Grok data exports to Markdown and scans them for sensitive data before you share anything.
+Scan the repository before publishing:
 
-Personal tool: built with the help of an AI assistant (Claude), tested on synthetic data.
+~~~bash
+chat2ctx scan . --exclude tests --exclude sample --exclude .git
+~~~
 
-**What it does:**
-- `convert`: turns an export into a folder of md files, one per chat (`YYYY-MM-DD_title_id.md`, turns as `**user:**` / `**assistant:**`).
-- `scan`: looks for emails, phone numbers, card numbers, crypto addresses, API keys, possible seed phrases and your own keywords. Prints masked findings only and exits with code 1 if anything is found.
+Exit codes:
 
-**Stack:** Python 3.10+ (standard library only), pytest, ruff, GitHub Actions, Docker.
+- 0: no findings.
+- 1: one or more findings.
+- 2: invalid input or an I/O/parse error (argparse standard behavior).
 
-**Usage:**
-```bash
-pip install -e .
-chat2ctx convert claude sample/claude -o out/claude
-chat2ctx scan out/ --keywords sample/keywords.txt
-```
-Sources: `chatgpt` (folder with `conversations-*.json`), `claude` (`conversations.json`), `grok` (`prod-grok-backend.json` or the export folder). Pre-push check: `chat2ctx scan . --exclude tests --exclude sample`.
+Use --summary to print counts only or --json for machine-readable findings. These output modes are mutually exclusive. --exclude NAME can be repeated to skip files or directories with that exact name at any depth; it is not a glob or path filter. Keywords match whole words by default; --substring enables substring matching.
 
-Keywords match whole words (`--substring` enables matching inside words). `--summary` prints only counts per finding type.
+## Configuration
 
-Example `scan` output:
-```
-out/claude/2026-01-02_chat_bbbbbbbb.md:12  email  bo...rg (len 15)
-out/claude/2026-01-02_chat_bbbbbbbb.md:30  card_number  41...11 (len 19)
-findings: 2
-```
+No environment variables or API credentials are required.
 
-**What broke & how it was fixed:**
-1. ChatGPT stores a chat as a tree, regenerated answers leaked into the output. Now we walk from `current_node` up to the root and keep one branch.
-2. Claude's `text` field can be empty. Added a fallback to the text blocks in `content`, service blocks are ignored.
-3. Grok's message order in the file is not chronological. Added sorting by timestamp.
-4. Self-scan flagged fake data in the tests. Added the `--exclude` flag.
-5. A `conversations*.json` rule in `.gitignore` hid the test data. Added an exception for `sample/`.
+Custom keywords are loaded from a UTF-8 text file, one term per line. Blank lines and lines beginning with # are ignored. Terms are case-insensitive.
 
-**Limitations:** export formats are undocumented and may change; attachments and images are ignored; `scan` is regex and heuristics, so it has false positives and misses things, review the result yourself. Not implemented: `distill` (facts via a local model) and `build` (assembling a context file).
+The scanner has a 10 MiB per-file limit. Export parsers have a separate 100 MiB per-file limit and reject JSON nested deeper than 1,000 containers. Oversized inputs cause a non-zero error instead of being silently treated as clean. Binary files containing NUL bytes in the initial block are reported as `binary_skipped` findings, and invalid UTF-8 text is rejected rather than partially scanned.
 
-**License:** MIT
+## Development
+
+~~~bash
+python -m pip install -e ".[dev]"
+python -m compileall -q src tests
+ruff check .
+python -m pytest -q
+python -m pip wheel --no-deps --wheel-dir dist .
+~~~
+
+`make check` runs compile, lint, tests, and the repository source scan. It does not build the wheel. CI tests Python 3.10, 3.12, and 3.13.
+
+## Security and Privacy
+
+- Do not commit real conversation exports, generated conversations, databases, archives, credentials, or private keys.
+- The sample directory is reserved for synthetic fixtures only.
+- .gitignore is a convenience, not a security boundary. Review staged files and Git history before publishing.
+- The scanner uses regular expressions and heuristics. It can miss secrets, produce false positives, and does not inspect images, attachments, encrypted files, or compressed archives.
+- GitHub Actions runs Gitleaks against the complete checked-out Git history; local scans do not replace this history check.
+- A clean scan does not prove that a file contains no personal or confidential information.
+- Findings are masked, but file names and custom keyword values should still be treated as potentially sensitive input.
+
+## Supported Export Layouts
+
+- ChatGPT: a JSON file (the filename is unrestricted) or a directory containing one or more `conversations*.json` files.
+- Claude: `conversations.json`, its containing directory, or a direct JSON file.
+- Grok: `prod-grok-backend.json`, a direct JSON file, or a directory containing that filename recursively. If multiple matches exist, the first path in sorted order is selected.
+
+Export schemas are not stable public APIs. Unsupported schema changes should fail clearly and be covered by synthetic regression fixtures.
+
+## License
+
+MIT

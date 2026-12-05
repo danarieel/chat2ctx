@@ -1,13 +1,16 @@
-.PHONY: install test lint check
+.PHONY: install test lint compile check
 
 install:
-	pip install -e ".[dev]"
+	python -m pip install -e ".[dev]"
+
+compile:
+	python -m compileall -q src tests
 
 test:
-	pytest
+	python -m pytest -q
 
 lint:
 	ruff check .
 
-check: lint test
-	python -m chat2ctx scan . --exclude tests --exclude sample
+check: compile lint test
+	chat2ctx scan . --exclude tests --exclude sample --exclude .git
