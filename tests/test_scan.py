@@ -3,7 +3,7 @@ import json
 import pytest
 
 from chat2ctx.cli import main
-from chat2ctx.scan import load_keywords, luhn_ok, mask, scan_path, scan_text
+from chat2ctx.scan import load_keywords, luhn_ok, mask, scan_path, scan_path_report, scan_text
 
 
 def kinds(text, keywords=()):
@@ -144,15 +144,15 @@ def test_scan_path_missing_file_fails_closed(tmp_path):
         scan_path(tmp_path / "missing.txt")
 
 
-def test_scan_path_oversized_file_fails_closed(tmp_path):
-    from chat2ctx.scan import MAX_BYTES
+def test_scan_path_streams_files_larger_than_previous_limit(tmp_path):
+    source = tmp_path / "large.txt"
+    with source.open("w", encoding="utf-8") as stream:
+        stream.write("x" * (10 * 1024 * 1024 + 1))
+        stream.write("\nalice@example.org\n")
 
-    large_file = tmp_path / "alice@example.org"
-    large_file.write_bytes(b"x" * (MAX_BYTES + 1))
-    with pytest.raises(ValueError, match="scan limit") as error:
-        scan_path(large_file)
-    assert "alice@example.org" not in str(error.value)
+    findings = scan_path(source)
 
+    assert [(finding.kind, finding.line) for finding in findings] == [("email", 2)]
 
 def test_cli_exit_codes_and_summary(tmp_path, capsys):
     clean = tmp_path / "clean.md"
@@ -440,3 +440,153 @@ def test_scan_path_masks_recovery_phrase_in_filename_component(tmp_path):
     assert len(findings) == 1
     assert findings[0].kind == "path_possible_seed_phrase"
     assert phrase not in findings[0].path
+
+
+def test_scan_path_report_continues_after_file_read_error(tmp_path, monkeypatch):
+    blocked = tmp_path / "blocked.txt"
+    blocked.write_text("hidden@example.org", encoding="utf-8")
+    readable = tmp_path / "readable.txt"
+    readable.write_text("visible@example.org", encoding="utf-8")
+    original_open = type(blocked).open
+
+    def guarded_open(path, *args, **kwargs):
+        if path == blocked:
+            raise PermissionError("permission denied", str(path))
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(blocked), "open", guarded_open)
+    report = scan_path_report(tmp_path)
+
+    assert report.unscanned_files == ["blocked.txt (I/O error)"]
+    assert [finding.kind for finding in report.findings] == ["email"]
+    assert report.findings[0].path == "readable.txt"
+
+
+def test_cli_returns_two_and_warns_when_scan_is_incomplete(tmp_path, monkeypatch, capsys):
+    blocked = tmp_path / "blocked.txt"
+    blocked.write_text("hidden@example.org", encoding="utf-8")
+    readable = tmp_path / "readable.txt"
+    readable.write_text("visible@example.org", encoding="utf-8")
+    original_open = type(blocked).open
+
+    def guarded_open(path, *args, **kwargs):
+        if path == blocked:
+            raise PermissionError("permission denied", str(path))
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(blocked), "open", guarded_open)
+    result = main(["scan", str(tmp_path), "--json"])
+    captured = capsys.readouterr()
+
+    assert result == 2
+    assert "unscanned paths" in captured.err
+    payload = json.loads(captured.out)
+    assert [item["kind"] for item in payload] == ["email"]
+
+
+def test_cli_missing_keywords_file_is_clean_error(tmp_path, capsys):
+    source = tmp_path / "clean.txt"
+    source.write_text("ordinary text", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["scan", str(source), "--keywords", str(tmp_path / "missing-keywords.txt")])
+
+    captured = capsys.readouterr()
+    assert error.value.code == 2
+    assert "missing-keywords.txt" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_cli_missing_scan_path_is_exit_two_without_findings_summary(tmp_path, capsys):
+    with pytest.raises(SystemExit) as error:
+        main(["scan", str(tmp_path / "missing.txt")])
+
+    captured = capsys.readouterr()
+    assert error.value.code == 2
+    assert "does not exist" in captured.err
+    assert "findings: 0" not in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_unreadable_file_mode_is_reported_when_not_running_as_root(tmp_path, capsys):
+    import os
+
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("chmod 000 is not restrictive for root")
+    source = tmp_path / "unreadable.txt"
+    source.write_text("ordinary text", encoding="utf-8")
+    source.chmod(0)
+
+    result = main(["scan", str(source)])
+
+    captured = capsys.readouterr()
+    assert result == 2
+    assert "unscanned paths" in captured.err
+
+
+def test_secret_assignment_patterns_mask_only_the_value():
+    cases = [
+        "GITHUB_TOKEN=synthetic_github_value_12345",
+        'client_secret="synthetic client secret value"',
+        "API_KEY=/synthetic/api/key/value",
+        "api_key='synthetic quoted api key'",
+        "apikey=synthetic_apikey_value",
+        '"password": "synthetic-json-password"',
+        "password='synthetic single quoted password'",
+    ]
+
+    for source in cases:
+        findings = [item for item in scan_text(source) if item.kind == "secret_assignment"]
+        assert len(findings) == 1, source
+        assert findings[0].snippet.startswith(source.split("=")[0].split(":")[0].strip('"') + " ")
+        for value in (
+            "synthetic_github_value_12345",
+            "synthetic client secret value",
+            "/synthetic/api/key/value",
+            "synthetic quoted api key",
+            "synthetic_apikey_value",
+            "synthetic-json-password",
+            "synthetic single quoted password",
+        ):
+            assert value not in findings[0].snippet
+
+
+def test_secret_assignment_avoids_obvious_prose_and_substrings():
+    prose = [
+        "the secretary called this morning",
+        "the tokenizer split the sentence",
+        "the token is stored elsewhere",
+        "the secret is not known",
+        "this passwordless flow is convenient",
+        "a client_secretary spoke",
+    ]
+    for source in prose:
+        assert "secret_assignment" not in kinds(source), source
+
+
+def test_pem_header_and_jwt_detection_cover_requested_shapes():
+    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature_123"
+    findings = scan_text(
+        "jwt=" + jwt + "\n-----BEGIN ENCRYPTED PRIVATE KEY-----"
+    )
+    assert "jwt" in {finding.kind for finding in findings}
+    assert "private_key_header" in {finding.kind for finding in findings}
+    assert all(jwt not in finding.snippet for finding in findings)
+
+
+def test_sample_directory_contains_only_reviewed_fixtures():
+    from pathlib import Path
+
+    sample = Path(__file__).resolve().parents[1] / "sample"
+    actual = sorted(
+        path.relative_to(sample).as_posix()
+        for path in sample.rglob("*")
+        if path.is_file()
+    )
+    assert actual == [
+        "chatgpt/conversations-000.json",
+        "claude/conversations.json",
+        "grok/a/b/prod-grok-backend.json",
+        "keywords.txt",
+    ]
+    assert scan_path(sample) == []
