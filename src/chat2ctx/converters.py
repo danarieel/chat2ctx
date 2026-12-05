@@ -225,21 +225,21 @@ def parse_claude(src: str | Path) -> Iterator[Chat]:
             raw_text = message.get("text")
             if raw_text is not None and not isinstance(raw_text, str):
                 raise ValueError(f"Claude message text must be a string in {path}")
+            blocks = message.get("content", [])
+            if not isinstance(blocks, list):
+                raise ValueError(f"Claude message content must be an array in {path}")
+            text_blocks: list[str] = []
+            for block in blocks:
+                if not isinstance(block, dict):
+                    raise ValueError(f"Claude content block must be an object in {path}")
+                block_type = block.get("type")
+                if block_type == "thinking":
+                    continue
+                if block_type != "text" or not isinstance(block.get("text"), str):
+                    raise ValueError(f"Claude message contains unsupported content in {path}")
+                text_blocks.append(block["text"])
             text = raw_text.strip() if isinstance(raw_text, str) else ""
             if not text:
-                blocks = message.get("content", [])
-                if not isinstance(blocks, list):
-                    raise ValueError(f"Claude message content must be an array in {path}")
-                text_blocks: list[str] = []
-                for block in blocks:
-                    if not isinstance(block, dict):
-                        raise ValueError(f"Claude content block must be an object in {path}")
-                    block_type = block.get("type")
-                    if block_type == "thinking":
-                        continue
-                    if block_type != "text" or not isinstance(block.get("text"), str):
-                        raise ValueError(f"Claude message contains unsupported content in {path}")
-                    text_blocks.append(block["text"])
                 text = "\n".join(text_blocks).strip()
             if text:
                 messages.append((role, text))
