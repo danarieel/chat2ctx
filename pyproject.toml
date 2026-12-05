@@ -31,7 +31,7 @@ Repository = "https://github.com/danarieel/chat2ctx"
 Issues = "https://github.com/danarieel/chat2ctx/issues"
 
 [project.optional-dependencies]
-dev = ["filelock==4.2.1", "pip-audit==2.10.1", "pytest==9.2.0", "ruff==0.17.6", "setuptools==84.2.1"]
+dev = ["pip-audit==2.10.1", "pytest==9.2.0", "ruff==0.17.6", "setuptools==84.2.1"]
 
 [project.scripts]
 chat2ctx = "chat2ctx.cli:main"
