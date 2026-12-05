@@ -271,7 +271,7 @@ def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Fi
                 data = stream.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
-            if b"\\0" in data[:4096]:
+            if b"\x00" in data[:4096]:
                 results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
                 continue
             try:
