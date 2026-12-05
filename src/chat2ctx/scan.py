@@ -144,6 +144,8 @@ def _redact_path(path: str, keywords=()) -> str:
     )
     for _, pattern in PATTERNS:
         path = pattern.sub(lambda match: mask(match.group()), path)
+    if any(finding.kind == "possible_seed_phrase" for finding in scan_text(path)):
+        path = mask(path)
     for keyword in keywords:
         if not keyword:
             continue
@@ -252,32 +254,35 @@ def scan_path(path, keywords=(), exclude=(), substring: bool = False) -> list[Fi
             finding.path = root_path
             results.append(finding)
 
-    for entry in _iter_scan_entries(root, exclude):
-        display_path = entry.name if root.is_file() else str(entry.relative_to(root))
-        safe_path = _redact_path(display_path, normalized_keywords)
-        for finding in scan_text(entry.name, normalized_keywords, substring):
-            finding.kind = f"path_{finding.kind}"
-            finding.line = 0
-            finding.path = safe_path
-            results.append(finding)
+    try:
+        for entry in _iter_scan_entries(root, exclude):
+            display_path = entry.name if root.is_file() else str(entry.relative_to(root))
+            safe_path = _redact_path(display_path, normalized_keywords)
+            for finding in scan_text(entry.name, normalized_keywords, substring):
+                finding.kind = f"path_{finding.kind}"
+                finding.line = 0
+                finding.path = safe_path
+                results.append(finding)
 
-        if not entry.is_file():
-            continue
-        with entry.open("rb") as stream:
-            data = stream.read(MAX_BYTES + 1)
-        if len(data) > MAX_BYTES:
-            raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
-        if b"\0" in data[:4096]:
-            results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
-            continue
-        try:
-            decoded = data.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise ValueError(
-                f"file is not valid UTF-8; refusing to scan: {safe_path}"
-            ) from error
-        for finding in scan_text(decoded, normalized_keywords, substring):
-            finding.path = safe_path
-            results.append(finding)
-
+            if not entry.is_file():
+                continue
+            with entry.open("rb") as stream:
+                data = stream.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                raise ValueError(f"file exceeds the {MAX_BYTES}-byte scan limit: {safe_path}")
+            if b"\\0" in data[:4096]:
+                results.append(Finding(0, "binary_skipped", "content not inspected", safe_path))
+                continue
+            try:
+                decoded = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raise ValueError(
+                    f"file is not valid UTF-8; refusing to scan: {safe_path}"
+                ) from None
+            for finding in scan_text(decoded, normalized_keywords, substring):
+                finding.path = safe_path
+                results.append(finding)
+    except OSError as error:
+        safe_error_path = _redact_path(str(error.filename or root), normalized_keywords)
+        raise ValueError(f"unable to scan path: {safe_error_path}") from None
     return results
