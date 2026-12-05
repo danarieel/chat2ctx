@@ -1,4 +1,4 @@
-.PHONY: install test lint compile check
+.PHONY: install test lint compile audit check
 
 install:
 	python -m pip install -e ".[dev]"
@@ -12,5 +12,8 @@ test:
 lint:
 	ruff check .
 
-check: compile lint test
+audit:
+	pip-audit --skip-editable
+
+check: compile lint test audit
 	chat2ctx scan . --exclude tests --exclude sample --exclude .git
