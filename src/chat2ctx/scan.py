@@ -228,6 +228,7 @@ def _iter_scan_entries(
     path: Path,
     exclude: Iterable[str] = (),
     errors: list[str] | None = None,
+    keywords: Iterable[str] = (),
 ) -> Iterator[Path]:
     """Yield eligible entries in deterministic order without following symlinks."""
     skip = SKIP_DIRS | {str(name) for name in exclude}
@@ -245,7 +246,7 @@ def _iter_scan_entries(
                 entries = sorted(iterator, key=lambda entry: entry.name)
         except OSError:
             if errors is not None:
-                errors.append(_redact_path(str(directory)))
+                errors.append(_redact_path(str(directory), keywords))
                 return
             raise
         for entry in entries:
@@ -262,7 +263,7 @@ def _iter_scan_entries(
                     yield candidate
             except OSError:
                 if errors is not None:
-                    errors.append(_redact_path(entry.path))
+                    errors.append(_redact_path(entry.path, keywords))
                     continue
                 raise
 
@@ -299,7 +300,7 @@ def scan_path_report(
             finding.path = root_path
             report.findings.append(finding)
 
-    for entry in _iter_scan_entries(root, exclude, report.unscanned_files):
+    for entry in _iter_scan_entries(root, exclude, report.unscanned_files, normalized_keywords):
         display_path = entry.name if root.is_file() else str(entry.relative_to(root))
         safe_path = _redact_path(display_path, normalized_keywords)
         name_findings = scan_text(entry.name, normalized_keywords, substring)
