@@ -162,7 +162,7 @@ Before scanning:
 
 ```text
 Contact: alice [at] example [dot] test
-Password: hunter2hunter2
+Password (synthetic): hunter2hunter2
 ```
 
 Masked findings:
